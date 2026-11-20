@@ -4,7 +4,7 @@ import asyncio
 import logging
 import math
 import time
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from tlntransport.api import TallinnApiClient
 from tlntransport.models import (
@@ -35,6 +35,16 @@ def haversine_distance(lat1: float, lng1: float, lat2: float, lng2: float) -> fl
     a = max(0.0, min(1.0, a))
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
     return EARTH_RADIUS_METERS * c
+
+
+def calculate_bearing(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Arvutab asimuudi/suunanurga punktist 1 punkti 2 kraadides (0..360)."""
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    delta_lambda = math.radians(lng2 - lng1)
+    y = math.sin(delta_lambda) * math.cos(phi2)
+    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(delta_lambda)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
 
 
 
@@ -464,3 +474,178 @@ class TransportStore:
 
         unique_matches.sort(key=lambda x: (x["stops_between"], x["route_num"]))
         return unique_matches[:limit]
+
+    def find_matching_vehicle(
+        self,
+        dep: Dict[str, Any],
+        active_vehicles: List[VehicleLocation],
+        used_vehicles: Set[str],
+    ) -> Tuple[Optional[VehicleLocation], Optional[str], Optional[str], Optional[int]]:
+        """
+        Seob väljumisega reaalselt läheneva sõiduki.
+        Välistab möödasõitnud ja ebasobivad sõidukid marsruudi peatuste järjestuse,
+        liikumissuuna (bearing) ja aja/vahemaa füüsikalise kooskõla alusel.
+
+        Tagastab: (best_vehicle, vehicle_status, confidence, distance_m)
+        """
+        dep_s_lat = dep.get("lat")
+        dep_s_lng = dep.get("lng")
+        dep_r_num = dep.get("route_num", "")
+        dep_t_type = dep.get("transport_type")
+        dep_dest = (dep.get("destination") or "").strip().lower()
+        dep_s_id = dep.get("stop_id")
+        rem_sec = max(0, dep.get("remaining_seconds") or 0)
+
+        if dep_s_lat is None or dep_s_lng is None or not active_vehicles:
+            return None, "tuvastamata", "none", None
+
+        # 1. Tuvastame liini ja selle konkreetse suuna peatuste ahela
+        norm_r_num = dep_r_num.upper()
+        is_dep_tram = (dep_t_type == TransportType.TRAM or norm_r_num.startswith("T"))
+
+        if is_dep_tram:
+            tram_key = f"T{norm_r_num.lstrip('T')}"
+            route = self.routes_by_num.get(tram_key) or self.routes_by_num.get(norm_r_num)
+        else:
+            route = self.routes_by_num.get(norm_r_num)
+
+        matched_direction: Optional[RouteDirection] = None
+        stop_idx: int = -1
+
+        if route and dep_s_id:
+            for direction in route.directions:
+                if dep_s_id in direction.stops:
+                    d_name_clean = direction.name.strip().lower()
+                    last_stop = self.stops_by_id.get(direction.stops[-1])
+                    last_name = last_stop.name.strip().lower() if last_stop else ""
+                    
+                    is_dest_match = False
+                    if dep_dest:
+                        if dep_dest in d_name_clean:
+                            is_dest_match = True
+                        elif last_name and (dep_dest in last_name or last_name in dep_dest):
+                            is_dest_match = True
+
+                    if is_dest_match:
+                        matched_direction = direction
+                        stop_idx = direction.stops.index(dep_s_id)
+                        break
+
+            if not matched_direction:
+                for direction in route.directions:
+                    if dep_s_id in direction.stops:
+                        matched_direction = direction
+                        stop_idx = direction.stops.index(dep_s_id)
+                        break
+
+        is_start_stop = (stop_idx >= 0 and stop_idx <= 2)
+
+        candidates = []
+        for v in active_vehicles:
+            if v.vehicle_number in used_vehicles:
+                continue
+
+            v_num = v.route_num.upper()
+            # Range trammide ja busside kollisioonikaitse
+            if is_dep_tram:
+                r_match = (
+                    v.transport_type == TransportType.TRAM
+                    and v_num.lstrip("T") == norm_r_num.lstrip("T")
+                )
+            else:
+                r_match = (
+                    v.transport_type != TransportType.TRAM
+                    and v_num == norm_r_num
+                )
+
+            if not r_match:
+                continue
+
+            dist = haversine_distance(v.lat, v.lng, dep_s_lat, dep_s_lng)
+            v_dest = (v.destination or "").strip().lower()
+            dest_match = (not v_dest or not dep_dest or v_dest in dep_dest or dep_dest in v_dest)
+
+            # Sõidusuund ja peatuse asimuut (kui bearing puudub, ei eelda lähenemist)
+            if v.bearing_deg is not None:
+                b_to_stop = calculate_bearing(v.lat, v.lng, dep_s_lat, dep_s_lng)
+                angle_diff = abs((v.bearing_deg - b_to_stop + 180.0) % 360.0 - 180.0)
+                is_moving_away = (angle_diff > 105.0)
+                is_moving_towards = (angle_diff < 75.0)
+            else:
+                is_moving_away = False
+                is_moving_towards = False
+
+            # Bussi asukohaindeks marsruudil
+            v_stop_idx = -1
+            if matched_direction:
+                min_s_dist = float("inf")
+                for s_i, s_id in enumerate(matched_direction.stops):
+                    s_obj = self.stops_by_id.get(s_id)
+                    if s_obj:
+                        s_d = haversine_distance(v.lat, v.lng, s_obj.lat, s_obj.lng)
+                        if s_d < min_s_dist:
+                            min_s_dist = s_d
+                            v_stop_idx = s_i
+
+            # Möödasõidu filter
+            is_passed = False
+            if matched_direction and stop_idx >= 0 and v_stop_idx >= 0:
+                if v_stop_idx > stop_idx and dist > 150:
+                    is_passed = True
+                elif v_stop_idx == stop_idx and dist > 120 and is_moving_away:
+                    is_passed = True
+            elif dist < 400 and is_moving_away and rem_sec > 180:
+                is_passed = True
+
+            # Algpeatuses ringi tegemine (Turnaround)
+            is_turnaround = (is_start_stop and dist < 650 and rem_sec <= 360)
+            if is_passed and not is_turnaround:
+                continue
+
+            # Füüsikaline kiiruskontroll
+            req_speed = dist / max(rem_sec, 30)
+            if req_speed > 25.0 and dist > 400:
+                continue
+
+            # Skoori arvutus (madalam on parem)
+            expected_dist = 6.5 * rem_sec
+            score = abs(dist - expected_dist)
+            if dest_match:
+                score -= 350.0
+            else:
+                score += 500.0
+            if is_moving_towards:
+                score -= 250.0
+            elif is_moving_away and not is_turnaround:
+                score += 400.0
+            if is_turnaround:
+                score -= 600.0
+
+            candidates.append((score, dist, v, is_moving_towards, is_turnaround))
+
+        if not candidates:
+            return None, "tuvastamata", "none", None
+
+        # Deterministlik viigilahutus (esimene skoor, teine füüsiline kaugus)
+        candidates.sort(key=lambda x: (x[0], x[1]))
+        best_score, best_dist, best_v, towards, turnaround = candidates[0]
+
+        # Kui parim skoor on liiga halb (kaugus ja aeg ei klapi üldse), ei seo meelevaldset bussi
+        if best_dist > 12000 or (best_dist > 4000 and rem_sec < 120):
+            return None, "tuvastamata", "none", None
+
+        int_dist = int(round(best_dist))
+        if int_dist < 120 and rem_sec <= 45:
+            status = "peatuses"
+            confidence = "high"
+        elif turnaround:
+            status = "lõpp-peatuses ootel"
+            confidence = "high" if best_score < 800 else "medium"
+        elif towards:
+            status = "läheneb"
+            confidence = "high" if best_score < 1000 else "medium"
+        else:
+            status = "teel"
+            confidence = "medium" if best_score < 1200 else "low"
+
+        return best_v, status, confidence, int_dist

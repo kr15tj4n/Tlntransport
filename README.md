@@ -8,49 +8,46 @@ Tallinna ühistranspordi Model Context Protocol (MCP) server, mis pakub tehisint
 
 - **Peatuste ja liinide otsing**: Otsi peatusi nime, tänava või koodi järgi ning vaata läbivaid liine.
 - **Reaalajas väljumised (SIRI)**: Järgmised väljumised, graafikuhälbed (+/- min) ja madalapõhjalised sõidukid.
-- **Sõidukite reaalajas GPS**: Kogu Tallinna ühistranspordi laevastiku (~500 sõidukit) koordinaadid, kiirus ja suund.
-- **Kaardilingid vastustes**: Iga sõidukiga tuleb kaasa klikitav Google Maps link (`map_url`).
+- **Intelligentne sõidukite sidumine**: Seob väljumisega reaalselt läheneva bussi GPS-i, välistades juba möödasõitnud bussid.
+- **Sõidukite reaalajas GPS ja kaardilingid**: Kogu laevastiku reaalajas koordinaadid koos otseste Google Maps linkidega.
 - **Otseliinide planeerija**: Kahe peatuse vaheliste otseliinide ja peatuste arvu tuvastamine ilma ümberistumiseta.
-- **Pilvevalmidus (Railway)**: Streamable HTTP protokoll, automaatne tervisekontroll (`/health`) ja Dockerfile.
+- **Pilvevalmidus (Railway)**: Streamable HTTP protokoll, automaatne tervisekontroll (`/health`) ja natiivne Railpack mootor.
 
 ---
 
-## Kiirkäivitus ja Pilve Paigaldus (Railway)
+## Kiirkäivitus ja Pilve Paigaldus
 
 ### 1. Kohalik käivitamine
 
 ```bash
-# Virtuaalkeskkonna loomine ja paigaldus
+# Virtuaalkeskkonna seadistamine ja sõltuvuste paigaldus
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -r requirements.txt
 
-# Käivitamine lokaalse HTTP serverina (kuulab http://0.0.0.0:8000/mcp)
+# Serveri käivitamine (kuulab http://0.0.0.0:8000/mcp)
 python3 -m tlntransport.server
 ```
 
 ### 2. Paigaldus Railway pilve
 
-Projekt on 100% kohandatud Railway pilveteenusele:
+Projekt on optimeeritud Railway pilvele:
+- **Build engine**: Railpack ([railway.toml](railway.toml)).
 - **Protokoll**: Streamable HTTP (`/mcp` otspunkt).
-- **Tervisekontroll**: `/health` või `/` (tagastab automaatselt HTTP 200 OK).
-- **Konfiguratsioon**: Failid [Dockerfile](Dockerfile) ja [railway.json](railway.json).
-- **Keskkonnamuutujad**: Loeb automaatselt Railway määratud `PORT` muutujat.
+- **Tervisekontroll**: `/health` (HTTP 200 OK).
 
 #### Sammud:
-1. Ühenda oma GitHubi repo Railwayga (**Deploy from GitHub repo**).
-2. Railway tuvastab automaatselt [Dockerfile](Dockerfile) faili, ehitab pildi ja käivitab teenuse.
-3. Teenuse seadetest lisa avalik domeen (**Generate Domain**).
+1. Ühenda GitHubi repositoorium Railwayga (**Deploy from GitHub repo**).
+2. Railway tuvastab automaatselt [railway.toml](railway.toml) faili, paigaldab `requirements.txt` ja käivitab teenuse.
+3. Teenuse seadetest genereeri avalik domeen (**Networking -> Generate Domain**).
 
-### Kaugserveri ühendamine AI kliendiga
-
-Kui server on Railways üleval (nt `https://tlntransport.up.railway.app`), lisa oma MCP kliendi konfiguratsiooni (`~/.gemini/config/mcp_config.json`):
+### AI Kliendi Konfiguratsioon (`~/.gemini/config/mcp_config.json`)
 
 ```json
 {
   "mcpServers": {
     "tlntransport": {
-      "url": "https://tlntransport.up.railway.app/mcp"
+      "url": "https://<sinu-app>.up.railway.app/mcp"
     }
   }
 }
@@ -60,6 +57,6 @@ Kui server on Railways üleval (nt `https://tlntransport.up.railway.app`), lisa 
 
 ## Tehniline ja Agentide Dokumentatsioon
 
-Süsteemi tehnilise arhitektuuri, andmemudelite ja koodibaasi taastamise juhendi leiab failist:
+Põhjaliku tehnilise arhitektuuri, andmemudelid, nutika sobitusalgoritmi detailid ja agentide juhendi leiab failist:
 
 **[AGENTS.md](AGENTS.md)**

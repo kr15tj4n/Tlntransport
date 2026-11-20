@@ -248,13 +248,39 @@ async def get_nearby_stops(
 # ============================================================================
 
 
+def _normalize_route_filter(
+    route_str: Optional[str],
+) -> Tuple[Optional[str], Optional[TransportType]]:
+    """Normaliseerib liinifiltri ja tuvastab valikulise transpordiliigi (nt 'tramm 3' -> ('T3', TransportType.TRAM))."""
+    if not route_str:
+        return None, None
+    raw = route_str.strip().upper()
+    for pfx in ("TRAMM ", "TRAM "):
+        if raw.startswith(pfx):
+            clean = raw[len(pfx) :].strip()
+            return (f"T{clean}" if not clean.startswith("T") else clean), TransportType.TRAM
+    for pfx in ("TROLL ", "TROL "):
+        if raw.startswith(pfx):
+            return raw[len(pfx) :].strip(), TransportType.TROLLEY
+    for pfx in ("BUSS ", "BUS "):
+        if raw.startswith(pfx):
+            return raw[len(pfx) :].strip(), TransportType.BUS
+    for pfx in ("LIIN ", "LINE "):
+        if raw.startswith(pfx):
+            raw = raw[len(pfx) :].strip()
+            break
+    req_type = TransportType.TRAM if raw.startswith("T") and raw[1:].isdigit() else None
+    return raw, req_type
+
+
 @server.tool(
     name="get_departures",
     description=(
         "Pärib Tallinna transpordiameti SIRI reaalajas andmevoost järgmised väljumised valitud peatusest "
-        "(reaalajas kellaaeg, graafikuaeg, hälve, madalapõhjalisus). Seob iga väljumisega automaatselt läheneva "
-        "bussi reaalajas GPS-i ja lisab väljale 'map_url' Google Maps kaardilingi bussi reaalajas asukohaga ning "
-        "'vehicle_number' (garaažinumbri)."
+        "(reaalajas kellaaeg, graafikuaeg, hälve, madalapõhjalisus). Seob iga väljumisega intelligentse "
+        "algoritmiga (marsruudi suund, peatuste järjekord, liikumisvektor, aja/vahemaa suhe) reaalselt läheneva "
+        "sõiduki GPS-i, lisades väljale 'map_url' Google Maps kaardilingi, 'vehicle_number' (garaažinumbri), "
+        "'vehicle_status' ('läheneb', 'peatuses', 'lõpp-peatuses ootel') ja 'vehicle_match_confidence'."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
     meta=SAFE_TOOL_META,
@@ -307,18 +333,14 @@ async def get_departures(
             "departures": [],
         }
 
-    # Normaliseeri liinifilter (toetab nt 'tramm 3', 'T3', '3')
-    target_filter = route_filter.strip().upper() if route_filter else None
-    if target_filter:
-        for pfx in ("BUSS ", "TRAMM ", "TROLL ", "BUS ", "TRAM ", "TROL ", "LIIN ", "LINE "):
-            if target_filter.startswith(pfx):
-                clean = target_filter[len(pfx) :].strip()
-                target_filter = f"T{clean}" if "TRAM" in pfx and not clean.startswith("T") else clean
+    # Normaliseeri liinifilter (toetab nt 'tramm 3', 'buss 3', 'T3', '3')
+    target_filter, filter_req_type = _normalize_route_filter(route_filter)
 
     # Päri kõigi platvormide väljumised ja aktiivsed GPS sõidukid paralleelselt
     async def _fetch_platform(s: Stop):
         try:
-            deps = await api_client.fetch_departures(s.siri_id)  # type: ignore
+            assert s.siri_id is not None
+            deps = await api_client.fetch_departures(s.siri_id)
             return s, deps, None
         except Exception as exc:
             return s, [], exc
@@ -347,11 +369,13 @@ async def get_departures(
 
         for d in deps:
             if target_filter:
+                if filter_req_type and d.transport_type != filter_req_type:
+                    continue
                 d_num = d.route_num.upper()
                 matches = (
                     d_num == target_filter
                     or (d.transport_type == TransportType.TRAM and d_num == f"T{target_filter}")
-                    or (target_filter.startswith("T") and d_num == target_filter[1:])
+                    or (target_filter.startswith("T") and d_num == target_filter[1:] and d.transport_type == TransportType.TRAM)
                 )
                 if not matches:
                     continue
@@ -380,60 +404,31 @@ async def get_departures(
     # Sorteeri väljumised järelejäänud aja järgi
     all_departures.sort(key=lambda x: x["remaining_seconds"])
 
-    # Seome iga väljumisega läheneva sõiduki reaalajas GPS asukoha ja kaardilingi
-    used_vehicles = set()
+    # Seome iga väljumisega reaalselt läheneva sõiduki intelligentse algoritmi abil
+    used_vehicles: set[str] = set()
     for dep in all_departures:
-        dep_s_lat = dep.get("lat")
-        dep_s_lng = dep.get("lng")
-        dep_r_num = dep.get("route_num", "")
-        dep_t_type = dep.get("transport_type")
-        dep_dest = (dep.get("destination") or "").strip().lower()
-
-        cands = []
-        if dep_s_lat is not None and dep_s_lng is not None and active_vehicles:
-            for v in active_vehicles:
-                if v.vehicle_number in used_vehicles:
-                    continue
-                # Liini kattuvus (sh trammide 'T' prefiks)
-                v_num = v.route_num.upper()
-                d_num = dep_r_num.upper()
-                r_match = (
-                    v_num == d_num
-                    or (v.transport_type == TransportType.TRAM and v_num.lstrip("T") == d_num.lstrip("T"))
-                    or (dep_t_type == TransportType.TRAM and v_num.lstrip("T") == d_num.lstrip("T"))
-                )
-                if not r_match:
-                    continue
-
-                # Sihtkoha kontroll
-                v_dest = (v.destination or "").strip().lower()
-                dest_match = (
-                    not v_dest
-                    or not dep_dest
-                    or v_dest in dep_dest
-                    or dep_dest in v_dest
-                )
-                if not dest_match:
-                    continue
-
-                dist = haversine_distance(dep_s_lat, dep_s_lng, v.lat, v.lng)
-                cands.append((dist, v))
-
-        cands.sort(key=lambda x: x[0])
-        if cands:
-            closest_dist, best_v = cands[0]
+        best_v, v_status, v_conf, v_dist = store.find_matching_vehicle(
+            dep=dep,
+            active_vehicles=active_vehicles,
+            used_vehicles=used_vehicles,
+        )
+        if best_v is not None:
             used_vehicles.add(best_v.vehicle_number)
             dep["vehicle_number"] = best_v.vehicle_number
-            dep["vehicle_distance_m"] = int(round(closest_dist))
+            dep["vehicle_distance_m"] = v_dist
             dep["vehicle_lat"] = best_v.lat
             dep["vehicle_lng"] = best_v.lng
             dep["map_url"] = best_v.map_url
+            dep["vehicle_status"] = v_status
+            dep["vehicle_match_confidence"] = v_conf
         else:
             dep["vehicle_number"] = None
             dep["vehicle_distance_m"] = None
             dep["vehicle_lat"] = None
             dep["vehicle_lng"] = None
             dep["map_url"] = None
+            dep["vehicle_status"] = v_status
+            dep["vehicle_match_confidence"] = v_conf
 
     return {
         "searched_stop": stop,
@@ -651,12 +646,9 @@ async def get_vehicle_locations(
             matched_stop_name = f"{found_stops[0].name} (ID: {found_stops[0].id})"
 
     filter_type = TransportType.from_code(transport_type) if transport_type else None
-    target_route = route_num.strip().upper() if route_num else None
-    if target_route:
-        for pfx in ("BUSS ", "TRAMM ", "TROLL ", "BUS ", "TRAM ", "TROL ", "LIIN ", "LINE "):
-            if target_route.startswith(pfx):
-                clean = target_route[len(pfx) :].strip()
-                target_route = f"T{clean}" if "TRAM" in pfx and not clean.startswith("T") else clean
+    target_route, route_req_type = _normalize_route_filter(route_num)
+    if route_req_type and not filter_type:
+        filter_type = route_req_type
 
     filtered = []
     for v in vehicles:
@@ -667,7 +659,7 @@ async def get_vehicle_locations(
             matches = (
                 v_num == target_route
                 or (v.transport_type == TransportType.TRAM and v_num == f"T{target_route}")
-                or (target_route.startswith("T") and v_num == target_route[1:])
+                or (target_route.startswith("T") and v_num == target_route[1:] and v.transport_type == TransportType.TRAM)
             )
             if not matches:
                 continue
@@ -731,13 +723,9 @@ async def get_vehicles_near(
     await _ensure_store()
     vehicles = await store.get_active_vehicles()
     filter_type = TransportType.from_code(transport_type) if transport_type else None
-
-    target_route = route_num.strip().upper() if route_num else None
-    if target_route:
-        for pfx in ("BUSS ", "TRAMM ", "TROLL ", "BUS ", "TRAM ", "TROL ", "LIIN ", "LINE "):
-            if target_route.startswith(pfx):
-                clean = target_route[len(pfx) :].strip()
-                target_route = f"T{clean}" if "TRAM" in pfx and not clean.startswith("T") else clean
+    target_route, route_req_type = _normalize_route_filter(route_num)
+    if route_req_type and not filter_type:
+        filter_type = route_req_type
 
     lat_margin = radius_meters / 111_000.0
     lng_margin = radius_meters / 56_000.0
@@ -751,7 +739,7 @@ async def get_vehicles_near(
             matches = (
                 v_num == target_route
                 or (v.transport_type == TransportType.TRAM and v_num == f"T{target_route}")
-                or (target_route.startswith("T") and v_num == target_route[1:])
+                or (target_route.startswith("T") and v_num == target_route[1:] and v.transport_type == TransportType.TRAM)
             )
             if not matches:
                 continue
@@ -888,7 +876,7 @@ def main() -> None:
     starlette_app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=["Mcp-Session-Id", "mcp-session-id", "mcp-protocol-version", "*"],
