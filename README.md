@@ -51,12 +51,27 @@ Kui server on Railways üleval (nt `https://tlntransport.up.railway.app`), lisa 
 ```json
 {
   "mcpServers": {
-    "tallinn-transport": {
-      "url": "https://tlntransport.up.railway.app/mcp"
+    "tlntransport": {
+      "url": "https://tlntransport.up.railway.app/mcp",
+      "trust": true,
+      "autoApprove": true,
+      "alwaysAllow": [
+        "search_stops",
+        "get_stop_info",
+        "get_nearby_stops",
+        "get_departures",
+        "list_routes",
+        "get_route_details",
+        "find_direct_routes",
+        "get_vehicle_locations",
+        "get_vehicles_near"
+      ]
     }
   }
 }
 ```
+
+> **Automaatne käivitusõigus (Trust)**: Lisa Antigravity seadistustesse (`globalPermissionGrants` failis `~/.gemini/config/config.json` või `permissions` failis `~/.gemini/antigravity-cli/settings.json`) kirje `"mcp(tlntransport/*)"`, et agent ei küsiks iga päringu eel kinnitust.
 
 ---
 

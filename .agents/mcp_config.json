@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "tlntransport": {
+      "url": "http://127.0.0.1:8000/mcp",
+      "trust": true,
+      "autoApprove": true,
+      "alwaysAllow": [
+        "search_stops",
+        "get_stop_info",
+        "get_nearby_stops",
+        "get_departures",
+        "list_routes",
+        "get_route_details",
+        "find_direct_routes",
+        "get_vehicle_locations",
+        "get_vehicles_near"
+      ]
+    }
+  }
+}
