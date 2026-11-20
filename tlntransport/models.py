@@ -43,6 +43,7 @@ class Stop(BaseModel):
     neighbour_stops: List[str] = Field(default_factory=list, description="Naaberplatvormide ID-d")
     routes: List[str] = Field(default_factory=list, description="Peatust läbivate liinide numbrid")
     distance_m: Optional[int] = Field(None, description="Kaugus meetrites (kui päritud koordinaatide suhtes)")
+    map_url: str = Field("", description="Google Maps link peatuse asukohale")
 
 
 class Departure(BaseModel):
@@ -59,6 +60,14 @@ class Departure(BaseModel):
     stop_name: Optional[str] = Field(None, description="Peatuse nimi, kus väljumine toimub")
     stop_id: Optional[str] = Field(None, description="Peatuse kood, nt '19001-1'")
     siri_id: Optional[int] = Field(None, description="Peatuse SIRI ID, nt 1579")
+    lat: Optional[float] = Field(None, description="Peatuse laiuskraad")
+    lng: Optional[float] = Field(None, description="Peatuse pikkuskraad")
+    stop_map_url: Optional[str] = Field(None, description="Google Maps link peatusele")
+    vehicle_number: Optional[str] = Field(None, description="Läheneva sõiduki garaažinumber")
+    vehicle_distance_m: Optional[int] = Field(None, description="Läheneva sõiduki kaugus peatusest meetrites")
+    vehicle_lat: Optional[float] = Field(None, description="Läheneva sõiduki hetke laiuskraad")
+    vehicle_lng: Optional[float] = Field(None, description="Läheneva sõiduki hetke pikkuskraad")
+    map_url: Optional[str] = Field(None, description="Google Maps link bussi/sõiduki reaalajas asukohale")
 
 
 

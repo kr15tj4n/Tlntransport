@@ -91,17 +91,19 @@
 
 Kõik tööriistad on varustatud MCP spetsifikatsiooni ametlike annotatsioonidega (`read_only_hint=True`, `destructive_hint=False`, `idempotent_hint=True`) ja metaandmetega (`x-openai-isConsequential: false`, `readOnly: true`). Lisaks sisaldab server `instructions` juhist ja globaalset CORS tuge (`CORSMiddleware`), tagades, et **veebiagendid (ChatGPT, Claude Web, LibreChat, OpenWebUI jne) ei küsi kasutajalt iga päringu peale kinnitust**.
 
+Kõik kollektsioone tagastavad tööriistad tagastavad struktureeritud sõnastiku (`Dict[str, Any]`), mis serialiseeritakse MCP protokollis ühteainsasse `TextContent` plokki. See väldib veebiklientide vigu, kus massiivi elemendid kirjutatakse kliendipoolses tsüklis üle või jäetakse alles vaid viimane kirje.
+
 | Tööriist | Sisendparameetrid | Kirjeldus |
 | :--- | :--- | :--- |
-| `search_stops` | `query: str`, `limit: int = 10` | Otsib peatusi nime, koodi või tänava järgi |
+| `search_stops` | `query: str`, `limit: int = 10` | Otsib peatusi nime, koodi või tänava järgi (tagastab `{query, count, stops}`) |
 | `get_stop_info` | `stop_id_or_siri_id: str` | Konkreetse peatuse täielik info, koordinaadid ja läbivad liinid |
-| `get_nearby_stops` | `lat: float`, `lng: float`, `radius_meters: int = 500`, `limit: int = 10` | Lähimad peatused koos Haversine kaugusega meetrites |
-| `get_departures` | `stop: str`, `route_filter: str = None`, `limit: int = 10` | SIRI reaalajas väljumised paralleelpäringutega (kellaaeg, hälve `+X min`/`Graafikus`) |
-| `list_routes` | `transport_type: str = None` | Kõik Tallinna liinid (filtreeritav: `bus`, `tram`, `trolley`) |
+| `get_nearby_stops` | `lat: float`, `lng: float`, `radius_meters: int = 500`, `limit: int = 10` | Lähimad peatused koos Haversine kaugusega meetrites (`{lat, lng, radius_meters, count, stops}`) |
+| `get_departures` | `stop: str`, `route_filter: str = None`, `limit: int = 10` | SIRI reaalajas väljumised paralleelpäringutega (kellaaeg, hälve `+X min`/`Graafikus`, peatuse koordinaadid). Seob automaatselt läheneva bussi GPS-i ja lisab iga väljumise juurde bussi reaalajas Google Maps lingi (`map_url`) ning garaažinumbri (`vehicle_number`). |
+| `list_routes` | `transport_type: str = None` | Kõik Tallinna liinid (filtreeritav: `bus`, `tram`, `trolley`) (`{transport_type, count, routes}`) |
 | `get_route_details` | `route_num: str` | Liini mõlema suuna peatuste täielik nimekiri (toetab eesliiteid "tramm 3" vs "3") |
-| `find_direct_routes` | `from_stop: str`, `to_stop: str`, `limit: int = 15` | Otseliinid kahe peatuse vahel ja peatuste arv (lühima sõidu järjekorras) |
-| `get_vehicle_locations` | `route_num: str = None`, `transport_type: str = None`, `limit: int = 100` | Reaalajas sõidukite GPS koos otsese `map_url` kaardilingiga |
-| `get_vehicles_near` | `lat: float`, `lng: float`, `radius_meters: int = 1500`, `limit: int = 20` | Asukohale lähimad sõidukid koos kauguse ja kaardilingiga |
+| `find_direct_routes` | `from_stop: str`, `to_stop: str`, `limit: int = 15` | Otseliinid kahe peatuse vahel ja peatuste arv (lühima sõidu järjekorras) (`{from_stop, to_stop, count, direct_routes}`) |
+| `get_vehicle_locations` | `route_num: str = None`, `transport_type: str = None`, `destination: str = None`, `vehicle_number: str = None`, `near_stop: str = None`, `near_lat: float = None`, `near_lng: float = None`, `limit: int = 100` | Reaalajas sõidukite GPS koos otsese `map_url` kaardilingiga (`{route_filter, count, vehicles}`). Toetab sihtkoha, garaažinumbri ja peatuse järgi filtreerimist ning reastamist kauguse järgi. |
+| `get_vehicles_near` | `lat: float`, `lng: float`, `radius_meters: int = 1500`, `route_num: str = None`, `transport_type: str = None`, `destination: str = None`, `limit: int = 20` | Asukohale lähimad sõidukid koos kauguse ja kaardilingiga (`{lat, lng, radius_meters, route_filter, count, vehicles}`) |
 
 ---
 

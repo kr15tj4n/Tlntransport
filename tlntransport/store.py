@@ -202,6 +202,7 @@ class TransportStore:
                 city=curr_city or None,
                 neighbour_stops=neighbours,
                 routes=[],
+                map_url=f"https://www.google.com/maps?q={lat:.6f},{lng:.6f}",
             )
 
             new_stops_by_id[stop_id] = stop
