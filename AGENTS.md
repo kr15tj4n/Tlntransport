@@ -8,10 +8,11 @@
 
 - **Põhieesmärk**: Pakkuda tehisintellekti mudelitele reaalajas Model Context Protocol (MCP) liidest Tallinna ja Harjumaa ühistranspordisüsteemile (peatused, marsruudid, SIRI reaalajas väljumisajad, graafikuhälbed, sõidukite GPS-laevastik ja kaardilingid).
 - **Arhitektuuripõhimõtted**:
-  - **Mitteblokeeriv asünkroonsus**: Kõik võrgupäringud tehakse `httpx.AsyncClient` abil koos ajalõppude ja veakäsitlusega.
-  - **Mälupõhine indekseerimine ja vahemälu**: Staatilised andmed (`stops.txt` ja `routes.txt`) laaditakse mällu ning värskendatakse 24h järel. GPS-voogu (`gps.txt`) puhverdatakse lühiajaliselt (TTL 4s) koos topeltkontrolliga lukustusega (*double-checked locking*).
+  - **Mitteblokeeriv asünkroonsus**: Kõik võrgupäringud tehakse `httpx.AsyncClient` abil koos ajalõppude ja veakäsitlusega. Serveri sulgumisel vabastatakse ressursid puhtalt (`shutdown` sündmus).
+  - **Mälupõhine indekseerimine ja vahemälu**: Staatilised andmed (`stops.txt` ja `routes.txt`) laaditakse mällu ning värskendatakse 24h järel. Eraldatud lukud (`_static_lock` ja `_gps_lock`) tagavad, et staatiliste andmete uuendamine ei blokeeri GPS-i päringuid. Uuendamisel rakendatakse aatomilist olekuasendust.
+  - **Trammiliinide kollisioonikaitse**: Trammiliinid prefiksitakse sisemiselt sümboliga `T` (nt `T1`, `T3`), vältides kokkupõrkeid samanimeliste bussiliinidega ja toetades loomulikke päringuid (nt `tramm 3` või `3`).
   - **Paralleelsus ja kiirus**: Mitme platvormiga peatuste SIRI väljumised päritakse paralleelselt (`asyncio.gather`).
-  - **Tüübikindlus (Pydantic v2)**: Kõik väljundid ja domeenimudelid valideeritakse Pydantic mudelitega.
+  - **Tüübikindlus ja optimeeritud seerialiseerimine**: Domeenimudelid valideeritakse Pydanticuga; mahukate päringute korral seerialiseeritakse ainult lõplikult filtreeritud ja viilutatud tulemused.
   - **Standardne MCP 2.x protokoll**: Kasutusel on ametlik `mcp.server.mcpserver.MCPServer` Streamable HTTP režiimis (ainult veebiteenus, sobib otse pilve).
 
 ---
@@ -22,6 +23,8 @@
 | :--- | :--- | :--- | :--- |
 | **Keel** | Python | `>= 3.11` (testitud 3.14) | Süsteemne Python |
 | **MCP Server** | `mcp` (MCPServer) | `>= 2.3.0` | Ametlik Anthropic/MCP Python SDK |
+| **Veebiraamistik** | `starlette` | `>= 0.40.0` | ASGI veebiraamistik ja CORS tugi |
+| **ASGI Server** | `uvicorn` | `>= 0.30.0` | Tootmisserver konteineris |
 | **HTTP Klient** | `httpx` | `>= 0.28.0` | Asünkroonne HTTP klient koos ümbersuunamistega |
 | **Valideerimine** | `pydantic` | `>= 2.10.0` | Domeenimudelid ja skeemid |
 | **Konteiner** | Docker | `python:3.12-slim` | Mitte-root süsteemne kasutaja `appuser` |
@@ -34,7 +37,7 @@
 /home/kristjan/Scripts/tlntransport/
 ├── .venv/                   # Python virtuaalkeskkond
 ├── pyproject.toml           # Projekti ja paketi metaandmed (setuptools)
-├── requirements.txt         # Püsivad sõltuvused (mcp, httpx, pydantic)
+├── requirements.txt         # Püsivad sõltuvused (mcp, httpx, pydantic, starlette, uvicorn)
 ├── README.md                # Inimesele suunatud kiirjuhend
 ├── AGENTS.md                # See tehniline spetsifikatsioon ja agentide juhend
 ├── tlntransport/
@@ -60,7 +63,8 @@
 | `/mcp` | `POST` | Ametlik MCP Streamable HTTP protokoll AI klientidele |
 | `/health` & `/` | `GET` | Tervisekontrolli otspunkt (käivitab taustal andmelao soojendamise) |
 | `/favicon.svg` | `GET` | Bussiajad SVG ikoon |
-| `/icon.png` | `GET` | Bussiajad PNG ikoon |
+| `/icon-192.png` & `/icon.png` | `GET` | Bussiajad 192x192 PNG ikoon |
+| `/icon-512.png` | `GET` | Bussiajad 512x512 PNG ikoon |
 
 ---
 

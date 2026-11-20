@@ -57,7 +57,9 @@ class TransportStore:
         self._gps_cache_data: List[VehicleLocation] = []
         self._gps_cache_ttl: float = 4.0  # 4 sekundit TTL, et mitte koormata serverit
         self._last_init_time: float = 0.0
-        self._lock = asyncio.Lock()
+        self._static_lock = asyncio.Lock()
+        self._gps_lock = asyncio.Lock()
+        self._init_task: Optional[asyncio.Task] = None
         self._initialized = False
 
     async def initialize(self, force: bool = False) -> None:
@@ -66,7 +68,7 @@ class TransportStore:
         if self._initialized and not force and (now - self._last_init_time) < STATIC_DATA_TTL:
             return
 
-        async with self._lock:
+        async with self._static_lock:
             now = time.monotonic()
             if self._initialized and not force and (now - self._last_init_time) < STATIC_DATA_TTL:
                 return
@@ -77,9 +79,17 @@ class TransportStore:
                 self.api.fetch_routes_csv(),
             )
 
-            self._parse_stops(stops_raw)
-            self._parse_routes(routes_raw)
-            self._link_stops_and_routes()
+            new_stops_by_id, new_stops_by_siri_id, new_stops_list = self._parse_stops(stops_raw)
+            new_routes_by_num, new_routes_list, new_stop_to_routes = self._parse_routes(routes_raw)
+            self._link_stops_and_routes(new_stops_by_id, new_stop_to_routes)
+
+            # Aatomiline asendamine (väldib tühja olekut uuenduse ajal)
+            self.stops_by_id = new_stops_by_id
+            self.stops_by_siri_id = new_stops_by_siri_id
+            self.stops_list = new_stops_list
+            self.routes_by_num = new_routes_by_num
+            self.routes_list = new_routes_list
+            self.stop_to_routes = new_stop_to_routes
 
             self._initialized = True
             self._last_init_time = now
@@ -90,15 +100,15 @@ class TransportStore:
             )
 
 
-    def _parse_stops(self, csv_text: str) -> None:
+    def _parse_stops(self, csv_text: str) -> Tuple[Dict[str, Stop], Dict[int, Stop], List[Stop]]:
         """Parsib stops.txt, arvestades eelmiselt realt päritavaid andmevälju."""
-        self.stops_by_id.clear()
-        self.stops_by_siri_id.clear()
-        self.stops_list.clear()
+        new_stops_by_id: Dict[str, Stop] = {}
+        new_stops_by_siri_id: Dict[int, Stop] = {}
+        new_stops_list: List[Stop] = []
 
         lines = [line.strip() for line in csv_text.splitlines() if line.strip()]
         if not lines:
-            return
+            return new_stops_by_id, new_stops_by_siri_id, new_stops_list
 
         # Päis: ID;SiriID;Lat;Lng;Stops;Name;Info;Street;Area;City...
         header = [col.upper() for col in lines[0].split(";")]
@@ -186,20 +196,22 @@ class TransportStore:
                 routes=[],
             )
 
-            self.stops_by_id[stop_id] = stop
+            new_stops_by_id[stop_id] = stop
             if siri_id is not None:
-                self.stops_by_siri_id[siri_id] = stop
-            self.stops_list.append(stop)
+                new_stops_by_siri_id[siri_id] = stop
+            new_stops_list.append(stop)
 
-    def _parse_routes(self, csv_text: str) -> None:
+        return new_stops_by_id, new_stops_by_siri_id, new_stops_list
+
+    def _parse_routes(self, csv_text: str) -> Tuple[Dict[str, Route], List[Route], Dict[str, Set[str]]]:
         """Parsib routes.txt, arvestades liinide ja suundade struktuuri."""
-        self.routes_by_num.clear()
-        self.routes_list.clear()
-        self.stop_to_routes.clear()
+        new_routes_by_num: Dict[str, Route] = {}
+        new_routes_list: List[Route] = []
+        new_stop_to_routes: Dict[str, Set[str]] = {}
 
         lines = [line.strip() for line in csv_text.splitlines() if line.strip()]
         if not lines:
-            return
+            return new_routes_by_num, new_routes_list, new_stop_to_routes
 
         header = [col.upper() for col in lines[0].split(";")]
         col_idx = {name: i for i, name in enumerate(header)}
@@ -240,7 +252,14 @@ class TransportStore:
             if parts[routenum_idx].strip():
                 potential_num = parts[routenum_idx].strip()
                 if not potential_num.startswith("+") and not potential_num.startswith("-"):
-                    curr_route_num = potential_num
+                    # Tagame, et trammiliinid omavad prefiksit T (nt 'T1', 'T3'), vältides kollisiooni samanimeliste bussiliinidega
+                    if curr_transport == TransportType.TRAM and not potential_num.startswith("T"):
+                        curr_route_num = f"T{potential_num}"
+                    else:
+                        curr_route_num = potential_num
+
+            if curr_route_num.startswith("T") and curr_route_num[1:].isdigit():
+                curr_transport = TransportType.TRAM
 
             if not curr_route_num:
                 continue
@@ -261,7 +280,7 @@ class TransportStore:
             stop_ids = [s.strip() for s in stops_str.split(",") if s.strip()]
 
             # Lisa liin kogumikku
-            if curr_route_num not in self.routes_by_num:
+            if curr_route_num not in new_routes_by_num:
                 route = Route(
                     route_num=curr_route_num,
                     transport_type=curr_transport,
@@ -269,10 +288,10 @@ class TransportStore:
                     operator=curr_operator or None,
                     directions=[],
                 )
-                self.routes_by_num[curr_route_num] = route
-                self.routes_list.append(route)
+                new_routes_by_num[curr_route_num] = route
+                new_routes_list.append(route)
             else:
-                route = self.routes_by_num[curr_route_num]
+                route = new_routes_by_num[curr_route_num]
 
             route.directions.append(
                 RouteDirection(
@@ -284,15 +303,16 @@ class TransportStore:
 
             # Kaardista peatus -> liin
             for sid in stop_ids:
-                if sid not in self.stop_to_routes:
-                    self.stop_to_routes[sid] = set()
-                self.stop_to_routes[sid].add(curr_route_num)
+                if sid not in new_stop_to_routes:
+                    new_stop_to_routes[sid] = set()
+                new_stop_to_routes[sid].add(curr_route_num)
 
+        return new_routes_by_num, new_routes_list, new_stop_to_routes
 
-    def _link_stops_and_routes(self) -> None:
+    def _link_stops_and_routes(self, stops_by_id: Dict[str, Stop], stop_to_routes: Dict[str, Set[str]]) -> None:
         """Seob iga peatuse juurde selle läbivad liinid sorteeritult."""
-        for stop_id, stop in self.stops_by_id.items():
-            routes = self.stop_to_routes.get(stop_id, set())
+        for stop_id, stop in stops_by_id.items():
+            routes = stop_to_routes.get(stop_id, set())
             # Sorteeri liinid loogiliselt: esmalt trammid, siis numbriliselt bussid
             stop.routes = sorted(
                 list(routes),
@@ -309,7 +329,7 @@ class TransportStore:
         if not force_refresh and (now - self._gps_cache_time) < self._gps_cache_ttl and self._gps_cache_data:
             return self._gps_cache_data
 
-        async with self._lock:
+        async with self._gps_lock:
             # Topeltkontroll luku sees (Double-checked locking)
             now = time.monotonic()
             if not force_refresh and (now - self._gps_cache_time) < self._gps_cache_ttl and self._gps_cache_data:
@@ -365,13 +385,15 @@ class TransportStore:
         for stop in self.stops_list:
             dist = haversine_distance(lat, lng, stop.lat, stop.lng)
             if dist <= radius_meters:
-                # Kloonime objekti, lisades arvutatud kauguse
-                stop_with_dist = stop.model_copy()
-                stop_with_dist.distance_m = int(round(dist))
-                nearby.append((dist, stop_with_dist))
+                nearby.append((dist, stop))
 
         nearby.sort(key=lambda x: x[0])
-        return [s for _, s in nearby[:limit]]
+        results: List[Stop] = []
+        for dist, stop in nearby[:limit]:
+            stop_with_dist = stop.model_copy()
+            stop_with_dist.distance_m = int(round(dist))
+            results.append(stop_with_dist)
+        return results
 
     def find_direct_routes(
         self, from_stop_query: str, to_stop_query: str, search_limit: int = 25

@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import logging
 import os
-import sys
 from typing import Any, Dict, List, Optional
 
 from pathlib import Path
@@ -16,7 +15,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon, ToolAnnotations
 
 from tlntransport.api import TallinnApiClient
-from tlntransport.models import TransportType
+from tlntransport.models import Stop, TransportType
 from tlntransport.store import TransportStore, haversine_distance
 
 logger = logging.getLogger("tlntransport")
@@ -63,6 +62,7 @@ server = MCPServer(
     icons=[
         Icon(src="/favicon.svg", mime_type="image/svg+xml"),
         Icon(src="/icon-192.png", mime_type="image/png", sizes=["192x192"]),
+        Icon(src="/icon-512.png", mime_type="image/png", sizes=["512x512"]),
     ],
 )
 
@@ -76,9 +76,9 @@ server = MCPServer(
 @server.custom_route("/health", methods=["GET"])
 async def health_check(request: Request) -> JSONResponse:
     """Tervisekontrolli otspunkt pilveteenuse (Railway) monitooringu tarbeks."""
-    # Soojenda andmeladu taustal kohe Railway tervisekontrolli ajal, vältides külmkäivituse viivitust
-    if not store._initialized:
-        asyncio.create_task(store.initialize())
+    # Soojenda andmeladu taustal kohe Railway tervisekontrolli ajal, vältides nõrkade viidete GC ohtu
+    if not store._initialized and (store._init_task is None or store._init_task.done()):
+        store._init_task = asyncio.create_task(store.initialize())
 
     return JSONResponse(
         {
@@ -99,6 +99,15 @@ async def get_favicon(request: Request) -> Response:
     svg_path = STATIC_DIR / "favicon.svg"
     if svg_path.exists():
         return FileResponse(svg_path, media_type="image/svg+xml")
+    return Response(status_code=404)
+
+
+@server.custom_route("/icon-512.png", methods=["GET"])
+async def get_icon_512_png(request: Request) -> Response:
+    """Tagastab Bussiajad 512x512 PNG ikooni."""
+    png_path = STATIC_DIR / "icon-512.png"
+    if png_path.exists():
+        return FileResponse(png_path, media_type="image/png")
     return Response(status_code=404)
 
 
@@ -527,12 +536,15 @@ async def get_vehicles_near(
             continue
         dist = haversine_distance(lat, lng, v.lat, v.lng)
         if dist <= radius_meters:
-            item = v.model_dump()
-            item["distance_m"] = int(round(dist))
-            nearby.append((dist, item))
+            nearby.append((dist, v))
 
     nearby.sort(key=lambda x: x[0])
-    return [item for _, item in nearby[:limit]]
+    results = []
+    for dist, v in nearby[:limit]:
+        item = v.model_dump()
+        item["distance_m"] = int(round(dist))
+        results.append(item)
+    return results
 
 
 # ============================================================================
@@ -645,6 +657,10 @@ def main() -> None:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @starlette_app.on_event("shutdown")
+    async def on_shutdown() -> None:
+        await api_client.close()
 
     import anyio
     import uvicorn

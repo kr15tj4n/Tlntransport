@@ -13,7 +13,9 @@ class TransportType(str, Enum):
     UNKNOWN = "unknown"
 
     @classmethod
-    def from_code(cls, code: str | int) -> "TransportType":
+    def from_code(cls, code: str | int | "TransportType") -> "TransportType":
+        if isinstance(code, cls):
+            return code
         code_str = str(code).strip()
         mapping = {
             "1": cls.TROLLEY,
@@ -24,6 +26,7 @@ class TransportType(str, Enum):
             "bus": cls.BUS,
             "tram": cls.TRAM,
             "trolley": cls.TROLLEY,
+            "night_bus": cls.NIGHT_BUS,
         }
         return mapping.get(code_str.lower(), cls.UNKNOWN)
 
