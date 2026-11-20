@@ -658,10 +658,6 @@ def main() -> None:
         allow_headers=["*"],
     )
 
-    @starlette_app.on_event("shutdown")
-    async def on_shutdown() -> None:
-        await api_client.close()
-
     import anyio
     import uvicorn
 
@@ -672,7 +668,14 @@ def main() -> None:
         log_level=server.settings.log_level.lower(),
     )
     uvicorn_server = uvicorn.Server(config)
-    anyio.run(uvicorn_server.serve)
+
+    async def run_server() -> None:
+        try:
+            await uvicorn_server.serve()
+        finally:
+            await api_client.close()
+
+    anyio.run(run_server)
 
 
 if __name__ == "__main__":
