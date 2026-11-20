@@ -112,52 +112,14 @@ source .venv/bin/activate
 python3 -m tlntransport.server
 ```
 
-### Antigravity konfiguratsioon ja usaldamine (Trust & Permissions)
-
-#### 1. MCP serveri definitsioon (`~/.gemini/config/mcp_config.json` ja `.agents/mcp_config.json`)
+### Antigravity konfiguratsioon (`~/.gemini/config/mcp_config.json`)
 ```json
 {
   "mcpServers": {
     "tlntransport": {
-      "url": "http://127.0.0.1:8000/mcp",
-      "trust": true,
-      "autoApprove": true,
-      "alwaysAllow": [
-        "search_stops",
-        "get_stop_info",
-        "get_nearby_stops",
-        "get_departures",
-        "list_routes",
-        "get_route_details",
-        "find_direct_routes",
-        "get_vehicle_locations",
-        "get_vehicles_near"
-      ]
+      "url": "http://127.0.0.1:8000/mcp"
     }
   }
 }
 ```
 Pärast Railway paigaldust asendada URL väärtusega: `https://<sinu-app>.up.railway.app/mcp`.
-
-#### 2. Automaatne käivitusõigus (Antigravity permissions)
-Et agent ei küsiks iga MCP tööriista käivitamisel luba:
-- **Antigravity App / IDE** (`~/.gemini/config/config.json`):
-  ```json
-  "userSettings": {
-    "globalPermissionGrants": {
-      "allow": [
-        "mcp(tlntransport/*)",
-        "mcp(tlntransport)"
-      ]
-    }
-  }
-  ```
-- **Antigravity CLI** (`~/.gemini/antigravity-cli/settings.json`):
-  ```json
-  "permissions": {
-    "allow": [
-      "mcp(tlntransport/*)",
-      "mcp(tlntransport)"
-    ]
-  }
-  ```

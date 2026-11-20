@@ -52,28 +52,11 @@ Kui server on Railways üleval (nt `https://tlntransport.up.railway.app`), lisa 
 {
   "mcpServers": {
     "tlntransport": {
-      "url": "https://tlntransport.up.railway.app/mcp",
-      "trust": true,
-      "autoApprove": true,
-      "alwaysAllow": [
-        "search_stops",
-        "get_stop_info",
-        "get_nearby_stops",
-        "get_departures",
-        "list_routes",
-        "get_route_details",
-        "find_direct_routes",
-        "get_vehicle_locations",
-        "get_vehicles_near"
-      ]
+      "url": "https://tlntransport.up.railway.app/mcp"
     }
   }
 }
 ```
-
-> **Automaatne käivitusõigus veebiagentidele (Web Agents Trust)**: Kõik serveri tööriistad on varustatud MCP standardi annotatsioonidega (`read_only_hint=True`, `destructive_hint=False`, `idempotent_hint=True`) ja metaandmetega (`x-openai-isConsequential: false`). See annab veebiagentidele (ChatGPT, Claude Web, LibreChat, OpenWebUI) teada, et tegemist on ohutute päringutega, mistõttu ei küsita kasutajalt iga päringu peale kinnitust.
->
-> Lokaalses Antigravity keskkonnas saab lisaks määrata reegli `"mcp(tlntransport/*)"` failis `config.json` (`globalPermissionGrants`).
 
 ---
 
