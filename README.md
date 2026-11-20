@@ -9,8 +9,7 @@ Tallinna ühistranspordi Model Context Protocol (MCP) server, mis pakub tehisint
 - **Peatuste ja liinide otsing**: Otsi peatusi nime, tänava või koodi järgi ning vaata läbivaid liine.
 - **Reaalajas väljumised (SIRI)**: Järgmised väljumised, graafikuhälbed (+/- min) ja madalapõhjalised sõidukid.
 - **Sõidukite reaalajas GPS**: Kogu Tallinna ühistranspordi laevastiku (~500 sõidukit) koordinaadid, kiirus ja suund.
-- **Kaardilingid vastustes**: Iga sõidukiga tulevad kaasa klikitavad Google Maps ja OpenStreetMap lingid.
-- **Sisseehitatud veebikaart (`/map`)**: Interaktiivne reaalajas kaardivaade bussi asukoha kuvamiseks brauseris.
+- **Kaardilingid vastustes**: Iga sõidukiga tuleb kaasa klikitav Google Maps link (`map_url`).
 - **Otseliinide planeerija**: Kahe peatuse vaheliste otseliinide ja peatuste arvu tuvastamine ilma ümberistumiseta.
 - **Pilvevalmidus (Railway)**: Streamable HTTP protokoll, automaatne tervisekontroll (`/health`) ja Dockerfile.
 
@@ -35,7 +34,6 @@ python3 -m tlntransport.server
 Projekt on 100% kohandatud Railway pilveteenusele:
 - **Protokoll**: Streamable HTTP (`/mcp` otspunkt).
 - **Tervisekontroll**: `/health` või `/` (tagastab automaatselt HTTP 200 OK).
-- **Interaktiivne kaart**: `/map` (kuvab valitud bussi reaalajas asukoha Leaflet kaardil).
 - **Konfiguratsioon**: Failid [Dockerfile](Dockerfile) ja [railway.json](railway.json).
 - **Keskkonnamuutujad**: Loeb automaatselt Railway määratud `PORT` muutujat.
 

@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from pathlib import Path
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon, ToolAnnotations
@@ -91,66 +91,6 @@ async def health_check(request: Request) -> JSONResponse:
             "store_ready": store._initialized,
         }
     )
-
-
-@server.custom_route("/map", methods=["GET"])
-async def live_map_view(request: Request) -> HTMLResponse:
-    """Kuvab bussi reaalajas asukoha interaktiivsel kaardil brauseris."""
-    html = """<!DOCTYPE html>
-<html lang="et">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Bussiajad Kaart | tlntransport</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <style>
-        body, html { margin: 0; padding: 0; height: 100%; background: #0e1513; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fff; }
-        #map { height: 100%; width: 100%; }
-        .info-pill { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 1000; background: rgba(22, 29, 27, 0.94); backdrop-filter: blur(10px); padding: 10px 20px; border-radius: 9999px; border: 1px solid rgba(0, 224, 179, 0.35); display: flex; align-items: center; gap: 12px; font-weight: 500; font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.6); }
-        .route-badge { background: #00e0b3; color: #00382b; padding: 3px 10px; border-radius: 9999px; font-weight: 800; font-size: 14px; }
-    </style>
-</head>
-<body>
-    <div class="info-pill">
-        <span class="route-badge" id="badge">...</span>
-        <span id="label">Laen bussi asukohta...</span>
-    </div>
-    <div id="map"></div>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script>
-        const p = new URLSearchParams(window.location.search);
-        const lat = parseFloat(p.get('lat') || '59.4369');
-        const lng = parseFloat(p.get('lng') || '24.7535');
-        const route = p.get('route') || 'TLT';
-        const dest = p.get('dest') || '';
-        const speed = p.get('speed') || '';
-        const garage = p.get('garage') || '';
-
-        document.getElementById('badge').textContent = route;
-        document.getElementById('label').textContent = (dest ? 'Suund: ' + dest : 'Ühistransport') + (speed ? ' • ' + speed + ' km/h' : '');
-
-        const map = L.map('map').setView([lat, lng], 15);
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-            maxZoom: 19,
-            attribution: '© OpenStreetMap, © CartoDB'
-        }).addTo(map);
-
-        const busIcon = L.divIcon({
-            className: 'custom-bus-icon',
-            html: '<div style="background:#00e0b3;color:#00382b;border:2px solid #ffffff;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:13px;box-shadow:0 0 16px rgba(0,224,179,0.9);">' + route + '</div>',
-            iconSize: [34, 34],
-            iconAnchor: [17, 17]
-        });
-
-        const marker = L.marker([lat, lng], {icon: busIcon}).addTo(map);
-        marker.bindPopup('<b>Liin ' + route + '</b><br>Sihtkoht: ' + dest + '<br>Hetkekiirus: ' + (speed ? speed + ' km/h' : 'peatuses / seisab') + (garage ? '<br>Garaažinumber: #' + garage : '')).openPopup();
-    </script>
-</body>
-</html>"""
-    return HTMLResponse(html)
-
-
 
 
 @server.custom_route("/favicon.svg", methods=["GET"])
@@ -524,7 +464,7 @@ async def find_direct_routes(
 
 @server.tool(
     name="get_vehicle_locations",
-    description="Pärib Tallinna ühistranspordi sõidukite reaalajas GPS asukohad (koordinaadid, kiirus km/h, liikumissuund, sihtkoht, garaažinumber). Igal sõidukil on kaasas 'map_url' (Google Maps link) ja 'osm_url' (OpenStreetMap link), mida agent saab kasutajale esitada klikitava kaardilingina.",
+    description="Pärib Tallinna ühistranspordi sõidukite reaalajas GPS asukohad (koordinaadid, kiirus km/h, liikumissuund, sihtkoht, garaažinumber). Igal sõidukil on kaasas 'map_url' (Google Maps link), mida agent saab kasutajale esitada klikitava kaardilingina.",
     annotations=SAFE_REALTIME_ANNOTATIONS,
     meta=SAFE_TOOL_META,
 )
@@ -558,7 +498,7 @@ async def get_vehicle_locations(
 
 @server.tool(
     name="get_vehicles_near",
-    description="Leiab geograafilistele koordinaatidele (lat, lng) lähimad hetkel liikuvad ühistranspordisõidukid (bussid, trammid, trollid) koos kaugusega meetrites ning otseste kaardilinkidega ('map_url' Google Maps ja 'osm_url' OpenStreetMap).",
+    description="Leiab geograafilistele koordinaatidele (lat, lng) lähimad hetkel liikuvad ühistranspordisõidukid (bussid, trammid, trollid) koos kaugusega meetrites ning otsese kaardilingiga ('map_url' Google Maps).",
     annotations=SAFE_REALTIME_ANNOTATIONS,
     meta=SAFE_TOOL_META,
 )
@@ -650,7 +590,7 @@ def commute_assistant_prompt(origin: str, destination: str) -> str:
         "Kasuta tööriistu 'search_stops' ja 'find_direct_routes', et leida parimad ühistranspordiühendused. "
         "Seejärel kontrolli tööriistaga 'get_departures' järgmiste busside/trammide reaalajas saabumisaegu "
         "ning 'get_vehicle_locations', et näha sõidukite hetkeasukohta. "
-        "Kui väljastad sõiduki asukoha, lisa vastusesse alati klikitav kaardilink (kasutades sõiduki 'map_url' või 'osm_url' välja)."
+        "Kui väljastad sõiduki asukoha, lisa vastusesse alati klikitav kaardilink (kasutades sõiduki 'map_url' välja)."
     )
 
 

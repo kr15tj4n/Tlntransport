@@ -72,7 +72,6 @@ class VehicleLocation(BaseModel):
     trip_id: Optional[str] = Field(None, description="Reisi ID")
     distance_m: Optional[int] = Field(None, description="Kaugus otsingupunktist meetrites")
     map_url: str = Field("", description="Otsene kaardilink bussi asukohale (Google Maps)")
-    osm_url: str = Field("", description="OpenStreetMap kaardilink bussi asukohale")
 
 
 

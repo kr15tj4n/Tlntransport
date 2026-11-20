@@ -42,7 +42,7 @@
 │   ├── models.py            # Pydantic andmemudelid (Stop, Route, Departure, VehicleLocation)
 │   ├── api.py               # Asünkroonne klient transport.tallinn.ee otsepäringuteks
 │   ├── store.py             # Mälupõhine andmeladu, vahemälu, geodeetiline kaugus (Haversine clamp)
-│   ├── server.py            # MCPServer: 9 tööriista, 3 ressurssi, 1 prompt, /health ja /map otspunktid
+│   ├── server.py            # MCPServer: 9 tööriista, 3 ressurssi, 1 prompt, /health ja ikoonide otspunktid
 │   └── static/              # Bussiajad teemakohased staatilised ikoonid
 │       ├── favicon.svg      # Ametlik rohekas vektorkujul bussi ikoon
 │       ├── icon-192.png     # PWA standardikoon
@@ -59,7 +59,6 @@
 | :--- | :--- | :--- |
 | `/mcp` | `POST` | Ametlik MCP Streamable HTTP protokoll AI klientidele |
 | `/health` & `/` | `GET` | Tervisekontrolli otspunkt (käivitab taustal andmelao soojendamise) |
-| `/map` | `GET` | Brauseris avatav interaktiivne tume vektorveebikaart bussi asukohaga |
 | `/favicon.svg` | `GET` | Bussiajad SVG ikoon |
 | `/icon.png` | `GET` | Bussiajad PNG ikoon |
 
@@ -96,8 +95,8 @@ Kõik tööriistad on varustatud MCP spetsifikatsiooni ametlike annotatsioonideg
 | `list_routes` | `transport_type: str = None` | Kõik Tallinna liinid (filtreeritav: `bus`, `tram`, `trolley`) |
 | `get_route_details` | `route_num: str` | Liini mõlema suuna peatuste täielik nimekiri (toetab eesliiteid "tramm 3" vs "3") |
 | `find_direct_routes` | `from_stop: str`, `to_stop: str` | Otseliinid kahe peatuse vahel ja peatuste arv |
-| `get_vehicle_locations` | `route_num: str = None`, `transport_type: str = None`, `limit: int = 100` | Reaalajas sõidukite GPS koos otseste `map_url` ja `osm_url` kaardilinkidega |
-| `get_vehicles_near` | `lat: float`, `lng: float`, `radius_meters: int = 1500`, `limit: int = 20` | Asukohale lähimad sõidukid koos kauguse ja kaardilinkidega |
+| `get_vehicle_locations` | `route_num: str = None`, `transport_type: str = None`, `limit: int = 100` | Reaalajas sõidukite GPS koos otsese `map_url` kaardilingiga |
+| `get_vehicles_near` | `lat: float`, `lng: float`, `radius_meters: int = 1500`, `limit: int = 20` | Asukohale lähimad sõidukid koos kauguse ja kaardilingiga |
 
 ---
 

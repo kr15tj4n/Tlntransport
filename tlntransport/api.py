@@ -191,7 +191,6 @@ class TallinnApiClient:
                         destination=destination,
                         trip_id=trip_id,
                         map_url=f"https://www.google.com/maps?q={lat:.6f},{lng:.6f}",
-                        osm_url=f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lng:.6f}#map=16/{lat:.6f}/{lng:.6f}",
                     )
                 )
             except (ValueError, IndexError) as err:
