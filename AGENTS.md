@@ -85,6 +85,8 @@
 
 ## 6. MCP Tööriistade Spetsifikatsioon
 
+Kõik tööriistad on varustatud MCP spetsifikatsiooni ametlike annotatsioonidega (`read_only_hint=True`, `destructive_hint=False`, `idempotent_hint=True`) ja metaandmetega (`x-openai-isConsequential: false`, `readOnly: true`). Lisaks sisaldab server `instructions` juhist ja globaalset CORS tuge (`CORSMiddleware`), tagades, et **veebiagendid (ChatGPT, Claude Web, LibreChat, OpenWebUI jne) ei küsi kasutajalt iga päringu peale kinnitust**.
+
 | Tööriist | Sisendparameetrid | Kirjeldus |
 | :--- | :--- | :--- |
 | `search_stops` | `query: str`, `limit: int = 10` | Otsib peatusi nime, koodi või tänava järgi |

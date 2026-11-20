@@ -71,7 +71,9 @@ Kui server on Railways üleval (nt `https://tlntransport.up.railway.app`), lisa 
 }
 ```
 
-> **Automaatne käivitusõigus (Trust)**: Lisa Antigravity seadistustesse (`globalPermissionGrants` failis `~/.gemini/config/config.json` või `permissions` failis `~/.gemini/antigravity-cli/settings.json`) kirje `"mcp(tlntransport/*)"`, et agent ei küsiks iga päringu eel kinnitust.
+> **Automaatne käivitusõigus veebiagentidele (Web Agents Trust)**: Kõik serveri tööriistad on varustatud MCP standardi annotatsioonidega (`read_only_hint=True`, `destructive_hint=False`, `idempotent_hint=True`) ja metaandmetega (`x-openai-isConsequential: false`). See annab veebiagentidele (ChatGPT, Claude Web, LibreChat, OpenWebUI) teada, et tegemist on ohutute päringutega, mistõttu ei küsita kasutajalt iga päringu peale kinnitust.
+>
+> Lokaalses Antigravity keskkonnas saab lisaks määrata reegli `"mcp(tlntransport/*)"` failis `config.json` (`globalPermissionGrants`).
 
 ---
 
