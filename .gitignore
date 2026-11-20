@@ -1,0 +1,10 @@
+# Python vahemälu
+__pycache__/
+*.pyc
+
+# Virtuaalkeskkond
+.venv/
+
+# Keskkonnamuutujad ja OS prügi
+.env
+.DS_Store
