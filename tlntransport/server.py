@@ -72,13 +72,20 @@ server = MCPServer(
 # ============================================================================
 
 
+async def _safe_background_init() -> None:
+    try:
+        await store.initialize()
+    except Exception as exc:
+        logger.error("Taustal andmelao laadimine ebaõnnestus: %s", exc)
+
+
 @server.custom_route("/", methods=["GET"])
 @server.custom_route("/health", methods=["GET"])
 async def health_check(request: Request) -> JSONResponse:
     """Tervisekontrolli otspunkt pilveteenuse (Railway) monitooringu tarbeks."""
     # Soojenda andmeladu taustal kohe Railway tervisekontrolli ajal, vältides nõrkade viidete GC ohtu
     if not store._initialized and (store._init_task is None or store._init_task.done()):
-        store._init_task = asyncio.create_task(store.initialize())
+        store._init_task = asyncio.create_task(_safe_background_init())
 
     return JSONResponse(
         {
@@ -255,10 +262,18 @@ async def get_departures(
         target_stops.append(store.stops_by_id[raw])
     else:
         # Otsi nime järgi peatused
-        matched = store.search_stops(raw, limit=4)
-        for s in matched:
-            if s.siri_id is not None:
-                target_stops.append(s)
+        matched = store.search_stops(raw, limit=8)
+        exact_matches = [
+            s for s in matched if s.name.lower() == raw.lower() and s.siri_id is not None
+        ]
+        if exact_matches:
+            target_stops.extend(exact_matches)
+        else:
+            for s in matched:
+                if s.siri_id is not None:
+                    target_stops.append(s)
+                    if len(target_stops) >= 4:
+                        break
 
     if not target_stops:
         return {
@@ -272,6 +287,14 @@ async def get_departures(
             "error": f"Peatusel '{stop}' puuduvad aktiivsed SIRI reaalaja koodid.",
             "departures": [],
         }
+
+    # Normaliseeri liinifilter (toetab nt 'tramm 3', 'T3', '3')
+    target_filter = route_filter.strip().upper() if route_filter else None
+    if target_filter:
+        for pfx in ("BUSS ", "TRAMM ", "TROLL ", "BUS ", "TRAM ", "TROL ", "LIIN ", "LINE "):
+            if target_filter.startswith(pfx):
+                clean = target_filter[len(pfx) :].strip()
+                target_filter = f"T{clean}" if "TRAM" in pfx and not clean.startswith("T") else clean
 
     # Päri kõigi platvormide väljumised paralleelselt (mitte järjestikku)
     async def _fetch_platform(s: Stop):
@@ -292,8 +315,15 @@ async def get_departures(
             continue
 
         for d in deps:
-            if route_filter and d.route_num.upper() != route_filter.strip().upper():
-                continue
+            if target_filter:
+                d_num = d.route_num.upper()
+                matches = (
+                    d_num == target_filter
+                    or (d.transport_type == TransportType.TRAM and d_num == f"T{target_filter}")
+                    or (target_filter.startswith("T") and d_num == target_filter[1:])
+                )
+                if not matches:
+                    continue
             dep_dict = d.model_dump()
             dep_dict["stop_name"] = s.name
             dep_dict["stop_id"] = s.id
@@ -456,14 +486,18 @@ async def get_route_details(
 async def find_direct_routes(
     from_stop: str,
     to_stop: str,
+    limit: int = 15,
 ) -> List[Dict[str, Any]]:
     """
     Args:
         from_stop: Lähtepeatuse nimi või kood (nt 'Oblika tee' või 'Viru keskus').
         to_stop: Sihtpeatuse nimi või kood (nt 'Balti jaam').
+        limit: Maksimaalne tulemuste arv (vaikimisi 15, sorditud lühima sõidu järgi).
     """
     await _ensure_store()
-    return store.find_direct_routes(from_stop_query=from_stop, to_stop_query=to_stop)
+    return store.find_direct_routes(
+        from_stop_query=from_stop, to_stop_query=to_stop, limit=limit
+    )
 
 
 # ============================================================================
@@ -484,7 +518,7 @@ async def get_vehicle_locations(
 ) -> List[Dict[str, Any]]:
     """
     Args:
-        route_num: Valikuline liinifilter (nt '8', '8A', '48', 'T6').
+        route_num: Valikuline liinifilter (nt '8', '8A', '48', 'T6', 'tramm 3', '3').
         transport_type: Valikuline transpordiliigi filter: 'bus', 'tram', 'trolley', 'night_bus'.
         limit: Maksimaalne sõidukite arv (vaikimisi 100).
     """
@@ -493,16 +527,30 @@ async def get_vehicle_locations(
 
     filter_type = TransportType.from_code(transport_type) if transport_type else None
     target_route = route_num.strip().upper() if route_num else None
+    if target_route:
+        for pfx in ("BUSS ", "TRAMM ", "TROLL ", "BUS ", "TRAM ", "TROL ", "LIIN ", "LINE "):
+            if target_route.startswith(pfx):
+                clean = target_route[len(pfx) :].strip()
+                target_route = f"T{clean}" if "TRAM" in pfx and not clean.startswith("T") else clean
 
     filtered = []
     for v in vehicles:
         if filter_type and v.transport_type != filter_type:
             continue
-        if target_route and v.route_num.upper() != target_route:
-            continue
+        if target_route:
+            v_num = v.route_num.upper()
+            matches = (
+                v_num == target_route
+                or (v.transport_type == TransportType.TRAM and v_num == f"T{target_route}")
+                or (target_route.startswith("T") and v_num == target_route[1:])
+            )
+            if not matches:
+                continue
         filtered.append(v.model_dump())
+        if len(filtered) >= limit:
+            break
 
-    return filtered[:limit]
+    return filtered
 
 
 @server.tool(
@@ -530,9 +578,14 @@ async def get_vehicles_near(
     vehicles = await store.get_active_vehicles()
     filter_type = TransportType.from_code(transport_type) if transport_type else None
 
+    lat_margin = radius_meters / 111_000.0
+    lng_margin = radius_meters / 56_000.0
+
     nearby = []
     for v in vehicles:
         if filter_type and v.transport_type != filter_type:
+            continue
+        if abs(v.lat - lat) > lat_margin or abs(v.lng - lng) > lng_margin:
             continue
         dist = haversine_distance(lat, lng, v.lat, v.lng)
         if dist <= radius_meters:
@@ -656,6 +709,7 @@ def main() -> None:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Mcp-Session-Id", "mcp-session-id", "mcp-protocol-version", "*"],
     )
 
     import anyio
@@ -673,6 +727,12 @@ def main() -> None:
         try:
             await uvicorn_server.serve()
         finally:
+            if store._init_task and not store._init_task.done():
+                store._init_task.cancel()
+                try:
+                    await store._init_task
+                except asyncio.CancelledError:
+                    pass
             await api_client.close()
 
     anyio.run(run_server)

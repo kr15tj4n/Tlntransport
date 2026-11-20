@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import List, Optional
 import httpx
@@ -51,23 +52,28 @@ class TallinnApiClient:
     def __init__(self, timeout: float = DEFAULT_TIMEOUT):
         self.timeout = timeout
         self._client: Optional[httpx.AsyncClient] = None
+        self._lock = asyncio.Lock()
 
     async def get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.timeout),
-                headers={
-                    "User-Agent": "tlntransport-mcp/1.0 (+https://github.com/tallinn-transport-mcp)",
-                    "Accept": "*/*",
-                },
-                follow_redirects=True,
-            )
-        return self._client
+        if self._client is not None and not self._client.is_closed:
+            return self._client
+        async with self._lock:
+            if self._client is None or self._client.is_closed:
+                self._client = httpx.AsyncClient(
+                    timeout=httpx.Timeout(self.timeout),
+                    headers={
+                        "User-Agent": "tlntransport-mcp/1.0 (+https://github.com/tallinn-transport-mcp)",
+                        "Accept": "*/*",
+                    },
+                    follow_redirects=True,
+                )
+            return self._client
 
     async def close(self) -> None:
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-            self._client = None
+        async with self._lock:
+            if self._client and not self._client.is_closed:
+                await self._client.aclose()
+                self._client = None
 
     async def fetch_stops_csv(self) -> str:
         """Pärib stops.txt toorandmed."""
@@ -118,6 +124,8 @@ class TallinnApiClient:
             try:
                 transport_type = TransportType.from_code(parts[0])
                 route_num = parts[1]
+                if transport_type == TransportType.TRAM and not route_num.startswith("T"):
+                    route_num = f"T{route_num}"
                 expected_sec = int(parts[2])
                 schedule_sec = int(parts[3])
                 destination = parts[4]
@@ -168,11 +176,17 @@ class TallinnApiClient:
             try:
                 transport_type = TransportType.from_code(parts[0])
                 route_num = parts[1]
+                if transport_type == TransportType.TRAM and not route_num.startswith("T"):
+                    route_num = f"T{route_num}"
                 lng = float(parts[2]) / 1_000_000.0
                 lat = float(parts[3]) / 1_000_000.0
 
-                speed = int(parts[4]) if parts[4] else None
-                bearing = int(parts[5]) if parts[5] and parts[5] != "999" else None
+                # Sanitaarkontroll vigaste transponderite koordinaatide (0.0 jms) vastu
+                if lat == 0.0 or lng == 0.0 or not (57.0 <= lat <= 61.0 and 21.0 <= lng <= 29.0):
+                    continue
+
+                speed = int(float(parts[4])) if parts[4] else None
+                bearing = int(float(parts[5])) if parts[5] and parts[5] != "999" else None
                 vehicle_num = parts[6]
                 low_floor = parts[7].upper() == "Z"
                 trip_id = parts[8] if len(parts) > 8 and parts[8] else None

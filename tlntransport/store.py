@@ -74,30 +74,38 @@ class TransportStore:
                 return
 
             logger.info("Laadime Tallinna transpordiameti peatused ja liinid...")
-            stops_raw, routes_raw = await asyncio.gather(
-                self.api.fetch_stops_csv(),
-                self.api.fetch_routes_csv(),
-            )
+            try:
+                stops_raw, routes_raw = await asyncio.gather(
+                    self.api.fetch_stops_csv(),
+                    self.api.fetch_routes_csv(),
+                )
 
-            new_stops_by_id, new_stops_by_siri_id, new_stops_list = self._parse_stops(stops_raw)
-            new_routes_by_num, new_routes_list, new_stop_to_routes = self._parse_routes(routes_raw)
-            self._link_stops_and_routes(new_stops_by_id, new_stop_to_routes)
+                new_stops_by_id, new_stops_by_siri_id, new_stops_list = self._parse_stops(stops_raw)
+                new_routes_by_num, new_routes_list, new_stop_to_routes = self._parse_routes(routes_raw)
+                self._link_stops_and_routes(new_stops_by_id, new_stop_to_routes)
 
-            # Aatomiline asendamine (väldib tühja olekut uuenduse ajal)
-            self.stops_by_id = new_stops_by_id
-            self.stops_by_siri_id = new_stops_by_siri_id
-            self.stops_list = new_stops_list
-            self.routes_by_num = new_routes_by_num
-            self.routes_list = new_routes_list
-            self.stop_to_routes = new_stop_to_routes
+                # Aatomiline asendamine (väldib tühja olekut uuenduse ajal)
+                self.stops_by_id = new_stops_by_id
+                self.stops_by_siri_id = new_stops_by_siri_id
+                self.stops_list = new_stops_list
+                self.routes_by_num = new_routes_by_num
+                self.routes_list = new_routes_list
+                self.stop_to_routes = new_stop_to_routes
 
-            self._initialized = True
-            self._last_init_time = now
-            logger.info(
-                "Laaditud %d peatust ja %d liini.",
-                len(self.stops_by_id),
-                len(self.routes_by_num),
-            )
+                self._initialized = True
+                self._last_init_time = now
+                logger.info(
+                    "Laaditud %d peatust ja %d liini.",
+                    len(self.stops_by_id),
+                    len(self.routes_by_num),
+                )
+            except Exception as exc:
+                if self._initialized:
+                    logger.warning("Staatiliste andmete uuendamine ebaõnnestus (%s); jätkame vahemäluga.", exc)
+                    # Lükka järgmine katse 5 minutit edasi, vältides iga päringu blokeerimist
+                    self._last_init_time = now - STATIC_DATA_TTL + 300.0
+                    return
+                raise
 
 
     def _parse_stops(self, csv_text: str) -> Tuple[Dict[str, Stop], Dict[int, Stop], List[Stop]]:
@@ -381,8 +389,13 @@ class TransportStore:
         self, lat: float, lng: float, radius_meters: int = 500, limit: int = 10
     ) -> List[Stop]:
         """Leiab asukoha ümber olevad peatused kauguse järjekorras."""
+        lat_margin = radius_meters / 111_000.0
+        lng_margin = radius_meters / 56_000.0
+
         nearby: List[Tuple[float, Stop]] = []
         for stop in self.stops_list:
+            if abs(stop.lat - lat) > lat_margin or abs(stop.lng - lng) > lng_margin:
+                continue
             dist = haversine_distance(lat, lng, stop.lat, stop.lng)
             if dist <= radius_meters:
                 nearby.append((dist, stop))
@@ -396,7 +409,11 @@ class TransportStore:
         return results
 
     def find_direct_routes(
-        self, from_stop_query: str, to_stop_query: str, search_limit: int = 25
+        self,
+        from_stop_query: str,
+        to_stop_query: str,
+        search_limit: int = 25,
+        limit: int = 15,
     ) -> List[Dict]:
         """Leiab otseliinid kahe peatuse vahel."""
         from_stops = self.search_stops(from_stop_query, limit=search_limit)
@@ -435,7 +452,7 @@ class TransportStore:
                                 }
                             )
 
-        # Eemalda duplikaadid
+        # Eemalda duplikaadid ja järjesta lühima peatuste vahe järgi
         unique_matches = []
         seen = set()
         for m in matches:
@@ -444,4 +461,5 @@ class TransportStore:
                 seen.add(key)
                 unique_matches.append(m)
 
-        return unique_matches
+        unique_matches.sort(key=lambda x: (x["stops_between"], x["route_num"]))
+        return unique_matches[:limit]

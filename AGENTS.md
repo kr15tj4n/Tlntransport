@@ -1,6 +1,7 @@
 # AGENTS.md — tlntransport Arhitektuur & Tehniline Spetsifikatsioon
 
 > **Märkus AI agentidele**: See dokument on keskne tõeallikas projekti tehnilise arhitektuuri, andmemudelite, tööriistade ja koodibaasi taastamise kohta. Järgi süsteemi täiendamisel või taastamisel siin kirjeldatud reegleid.
+> - **Git piirang**: Ära KUNAGI tee ise git commiti ega pushi! Muudatused jäetakse töökataloogi kasutajale ülevaatamiseks ja committimiseks.
 
 ---
 
@@ -98,7 +99,7 @@ Kõik tööriistad on varustatud MCP spetsifikatsiooni ametlike annotatsioonideg
 | `get_departures` | `stop: str`, `route_filter: str = None`, `limit: int = 10` | SIRI reaalajas väljumised paralleelpäringutega (kellaaeg, hälve `+X min`/`Graafikus`) |
 | `list_routes` | `transport_type: str = None` | Kõik Tallinna liinid (filtreeritav: `bus`, `tram`, `trolley`) |
 | `get_route_details` | `route_num: str` | Liini mõlema suuna peatuste täielik nimekiri (toetab eesliiteid "tramm 3" vs "3") |
-| `find_direct_routes` | `from_stop: str`, `to_stop: str` | Otseliinid kahe peatuse vahel ja peatuste arv |
+| `find_direct_routes` | `from_stop: str`, `to_stop: str`, `limit: int = 15` | Otseliinid kahe peatuse vahel ja peatuste arv (lühima sõidu järjekorras) |
 | `get_vehicle_locations` | `route_num: str = None`, `transport_type: str = None`, `limit: int = 100` | Reaalajas sõidukite GPS koos otsese `map_url` kaardilingiga |
 | `get_vehicles_near` | `lat: float`, `lng: float`, `radius_meters: int = 1500`, `limit: int = 20` | Asukohale lähimad sõidukid koos kauguse ja kaardilingiga |
 
