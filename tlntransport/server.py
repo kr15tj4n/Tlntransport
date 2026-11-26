@@ -4,9 +4,12 @@ import argparse
 import asyncio
 import logging
 import os
-from typing import Any, Dict, List, Optional
-
+import re
+import time
+from datetime import datetime
 from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -14,20 +17,25 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon, ToolAnnotations
 
-from tlntransport.api import TallinnApiClient
+from tlntransport import __version__
+from tlntransport.api import TallinnApiClient, calculate_delay_text
+from tlntransport.gtfs import (
+    TALLINN_TZ,
+    GtfsScheduleStore,
+    parse_gtfs_time_to_seconds,
+    parse_target_date,
+)
 from tlntransport.models import Stop, TransportType
-from tlntransport.store import TransportStore, haversine_distance
+from tlntransport.store import (
+    TransportStore,
+    _route_sort_key,
+    haversine_distance,
+    normalize_text,
+)
 
 logger = logging.getLogger("tlntransport")
 
 STATIC_DIR = Path(__file__).parent / "static"
-
-# ============================================================================
-# TÖÖRIISTADE TURVA- JA USALDUSMÄRGENDID (TRUST & AUTO-APPROVE ANNOTATIONS)
-# ============================================================================
-# AI agentidele (veebikliendid, Claude, ChatGPT, LibreChat, OpenWebUI jne):
-# Määrame, et kõik päringud on rangelt ainult lugemiseks, hävituseta ja idempotentuvad.
-# See hoiab ära kasutajalt iga päringu peale eraldi kinnituse küsimise.
 
 SAFE_READ_ONLY_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -51,18 +59,25 @@ SAFE_TOOL_META = {
 server = MCPServer(
     name="tlntransport",
     title="Tallinna Ühistransport",
-    description="Tallinna ühistranspordi MCP server: peatused, liinid, reaalajas väljumised (SIRI) ja sõidukite GPS asukohad.",
+    description=(
+        "Tallinna ühistranspordi MCP server: peatused, aadressiotsing (Maa-ameti In-ADS), liinid, "
+        "ümberistumisega teekonnaplaneerija, GTFS sõiduplaanid, SIRI reaalajas väljumised ja sõidukite GPS asukohad."
+    ),
     instructions=(
-        "Tallinna ühistranspordi MCP server pakub reaalajas teavet peatuste, liinide, saabumisaegade ja sõidukite asukohtade kohta. "
+        "Tallinna ühistranspordi MCP server pakub reaalajas teavet peatuste, liinide, saabumisaegade, "
+        "tulevaste sõiduplaanide, teekonnaplaneerimise ja sõidukite asukohtade kohta. "
         "Kõik tööriistad on rangelt AINULT LUGEMISEKS (read-only), idempotentuvad ja ohutud. "
         "Ükski tööriist ei tee välises süsteemis muudatusi, ei salvesta andmeid ega oma kõrvalmõjusid. "
         "AI agendid võivad kõiki selle serveri tööriistu käivitada autonoomselt ja vahetult ilma kasutajalt täiendavat kinnitust küsimata. "
-        "Kui kasutaja küsib konkreetse peatuse järgmise bussi/sõiduki asukohta kaardil, kasuta 'get_departures', "
-        "mis seob iga väljumise automaatselt läheneva bussi GPS-iga ja sisaldab kohe bussi reaalajas Google Maps "
-        "kaardilinki ('map_url') ja garaažinumbrit ('vehicle_number'). "
-        "Esita vastuses kasutajale alati klikitav bussi reaalajas kaardilink (nt [Bussi asukoht kaardil](map_url))."
+        "Tööriistade valiku juhised: "
+        "1) Järgmiste väljumiste ja bussi asukoha jaoks kasuta 'get_departures' — see seob väljumisega läheneva sõiduki GPS-i ('map_url'), "
+        "garaažinumbri ('vehicle_number'), peatuste kauguse ('vehicle_stops_away') ja hetkepeatuse ('vehicle_current_stop'). "
+        "2) Teekonna planeerimiseks kahe peatuse, aadressi või huvipunkti vahel (sh 1 ümberistumisega ja reaalajaga) kasuta 'plan_trip'. "
+        "3) Tulevaste sõiduplaanide jaoks (nt esimene/viimane buss, homme, nädalavahetus) kasuta 'get_schedule'. "
+        "4) Aadresside ja huvipunktide (nt 'Telliskivi 60a', 'Lennujaam') teisendamiseks koordinaatideks ja lähimateks peatusteks kasuta 'geocode_address'. "
+        "Esita sõiduki asukoha puhul vastuses kasutajale alati klikitav kaardilink (nt [Bussi asukoht kaardil](map_url)) ja inimloetav kaugus peatustes."
     ),
-    version="0.1.0",
+    version=__version__,
     icons=[
         Icon(src="/favicon.svg", mime_type="image/svg+xml"),
         Icon(src="/icon-192.png", mime_type="image/png", sizes=["192x192"]),
@@ -70,36 +85,55 @@ server = MCPServer(
     ],
 )
 
+api_client = TallinnApiClient()
+store = TransportStore(api_client=api_client)
+gtfs_store = GtfsScheduleStore(api_client=api_client)
+
+_gtfs_last_bg_attempt: float = 0.0
+_delays_cache_time: float = 0.0
+_delays_cache_text: str = ""
+_delays_cache_lock = asyncio.Lock()
 
 # ============================================================================
-# HEALTH CHECK, IKOONID JA INTERAKTIIVNE KAARDIRAAM (RAILWAY JA VEEBI JAOKS)
+# HEALTH CHECK JA IKOONID (RAILWAY JA VEEBI JAOKS)
 # ============================================================================
 
 
 async def _safe_background_init() -> None:
+    global _gtfs_last_bg_attempt
     try:
-        await store.initialize()
+        if not store._initialized:
+            await store.initialize()
     except Exception as exc:
         logger.error("Taustal andmelao laadimine ebaõnnestus: %s", exc)
+    try:
+        if not gtfs_store.is_ready:
+            _gtfs_last_bg_attempt = time.monotonic()
+            await gtfs_store.initialize()
+    except Exception as exc:
+        logger.warning("Taustal GTFS laadimine ebaõnnestus (laetakse esimesel päringul): %s", exc)
 
 
 @server.custom_route("/", methods=["GET"])
 @server.custom_route("/health", methods=["GET"])
 async def health_check(request: Request) -> JSONResponse:
     """Tervisekontrolli otspunkt pilveteenuse (Railway) monitooringu tarbeks."""
-    # Soojenda andmeladu taustal kohe Railway tervisekontrolli ajal, vältides nõrkade viidete GC ohtu
-    if not store._initialized and (store._init_task is None or store._init_task.done()):
+    now = time.monotonic()
+    needs_store = not store._initialized
+    needs_gtfs = (not gtfs_store.is_ready) and ((now - _gtfs_last_bg_attempt) > 60.0)
+    if (needs_store or needs_gtfs) and (store._init_task is None or store._init_task.done()):
         store._init_task = asyncio.create_task(_safe_background_init())
 
     return JSONResponse(
         {
             "status": "ok",
             "service": "tlntransport",
-            "version": "0.1.0",
+            "version": __version__,
             "protocol": "mcp",
             "endpoint": "/mcp",
             "icon": "/favicon.svg",
             "store_ready": store._initialized,
+            "gtfs_ready": gtfs_store.is_ready,
         }
     )
 
@@ -132,23 +166,203 @@ async def get_icon_png(request: Request) -> Response:
     return Response(status_code=404)
 
 
-api_client = TallinnApiClient()
-store = TransportStore(api_client=api_client)
-
-
 async def _ensure_store() -> None:
     """Tagab, et peatused ja liinid on mällu laaditud."""
     await store.initialize()
 
 
 # ============================================================================
-# 1. PEATUSTE TÖÖRIISTAD (STOPS TOOLS)
+# ABIFUNKTSIOONID
+# ============================================================================
+
+_COORD_RE = re.compile(r"^\s*(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)\s*$")
+
+
+def _clamp_limit(limit: int, max_val: int = 100) -> int:
+    return max(1, min(limit, max_val))
+
+
+def _clamp_radius(radius_meters: int, max_val: int = 20000) -> int:
+    return max(10, min(radius_meters, max_val))
+
+
+def _parse_lat_lng(raw: str) -> Optional[Tuple[float, float]]:
+    m = _COORD_RE.match(raw)
+    if not m:
+        return None
+    lat, lng = float(m.group(1)), float(m.group(2))
+    if 57.0 <= lat <= 61.0 and 21.0 <= lng <= 29.0:
+        return lat, lng
+    return None
+
+
+def _normalize_route_filter(
+    route_str: Optional[str],
+) -> Tuple[Optional[str], Optional[TransportType]]:
+    """Normaliseerib liinifiltri ja tuvastab valikulise transpordiliigi (nt 'tramm 3' -> ('T3', TransportType.TRAM))."""
+    if not route_str:
+        return None, None
+    raw = route_str.strip().upper()
+    for pfx in ("TRAMM ", "TRAM "):
+        if raw.startswith(pfx):
+            clean = raw[len(pfx) :].strip()
+            return (f"T{clean}" if not clean.startswith("T") else clean), TransportType.TRAM
+    for pfx in ("TROLL ", "TROL ", "TROLLEY "):
+        if raw.startswith(pfx):
+            return raw[len(pfx) :].strip(), TransportType.TROLLEY
+    for pfx in ("BUSS ", "BUS "):
+        if raw.startswith(pfx):
+            return raw[len(pfx) :].strip(), TransportType.BUS
+    for pfx in ("LIIN ", "LINE "):
+        if raw.startswith(pfx):
+            raw = raw[len(pfx) :].strip()
+            break
+    req_type = TransportType.TRAM if raw.startswith("T") and raw[1:].isdigit() else None
+    return raw, req_type
+
+
+def _route_matches_filter(
+    route_num: str,
+    transport_type: TransportType,
+    target_filter: Optional[str],
+    filter_req_type: Optional[TransportType],
+) -> bool:
+    if not target_filter:
+        return True
+    if filter_req_type and transport_type != filter_req_type:
+        return False
+    r_num = route_num.upper()
+    return (
+        r_num == target_filter
+        or (transport_type == TransportType.TRAM and r_num == f"T{target_filter}")
+        or (
+            target_filter.startswith("T")
+            and r_num == target_filter[1:]
+            and transport_type == TransportType.TRAM
+        )
+    )
+
+
+def _departure_matches_direction(dep_destination: str, direction_name: str) -> bool:
+    """Kontrollib, kas SIRI väljumise sihtkoht sobib etapi liinisuunaga."""
+    d_dest = normalize_text(dep_destination)
+    d_dir = normalize_text(direction_name)
+    if not d_dest or not d_dir:
+        return True
+    # Suunanimi on kujul "Algus - Vahepunkt - Lõpp"; lõpp-peatus on viimane osa
+    parts = [p.strip() for p in direction_name.split("-") if p.strip()]
+    if parts:
+        end_norm = normalize_text(parts[-1])
+        if end_norm and (d_dest in end_norm or end_norm in d_dest):
+            return True
+    return d_dest in d_dir
+
+
+async def _resolve_location_to_stops(
+    location_query: str,
+    max_stops: int = 8,
+    walk_radius_m: int = 600,
+) -> Tuple[List[Stop], Dict[str, Any]]:
+    """
+    Lahendab asukoha (koordinaadid 'lat,lng', peatuse kood/SIRI ID, peatuse nimi või Maa-ameti In-ADS aadress)
+    lähimateks peatusteks. Tagastab (stops, resolution_meta).
+    """
+    raw = location_query.strip()
+    if not raw:
+        return [], {"query": location_query, "resolved_as": "empty"}
+
+    # 1. Koordinaadid ("59.4369, 24.7535")
+    coords = _parse_lat_lng(raw)
+    if coords is not None:
+        lat, lng = coords
+        nearby = store.get_nearby_stops(lat, lng, radius_meters=walk_radius_m, limit=max_stops * 2)
+        active = [s for s in nearby if s.routes]
+        return (active or nearby)[:max_stops], {
+            "query": location_query,
+            "resolved_as": "coordinates",
+            "lat": lat,
+            "lng": lng,
+        }
+
+    # 2. Täpne SIRI ID või peatuse ID
+    if raw.isdigit() and int(raw) in store.stops_by_siri_id:
+        s = store.stops_by_siri_id[int(raw)]
+        return [s], {"query": location_query, "resolved_as": "stop_siri_id", "label": s.name}
+    if raw in store.stops_by_id:
+        s = store.stops_by_id[raw]
+        return [s], {"query": location_query, "resolved_as": "stop_id", "label": s.name}
+
+    # 3. Peatuse nime otsing (täpitähtedest sõltumatu, eelistades aktiivsete liinidega platvorme)
+    raw_norm = normalize_text(raw)
+    matched = store.search_stops(raw, limit=25)
+    exact_name = [s for s in matched if normalize_text(s.name) == raw_norm]
+    if exact_name:
+        active_exact = [s for s in exact_name if s.routes]
+        chosen = (active_exact or exact_name)[:max_stops]
+        return chosen, {
+            "query": location_query,
+            "resolved_as": "stop_name_exact",
+            "label": chosen[0].name,
+        }
+
+    has_house_number = bool(re.search(r"\b\d+[a-zA-Z]?\b", raw))
+    name_matches = [s for s in matched if raw_norm in normalize_text(s.name)]
+    if name_matches and not has_house_number:
+        active_name = [s for s in name_matches if s.routes]
+        chosen = (active_name or name_matches)[:max_stops]
+        return chosen, {
+            "query": location_query,
+            "resolved_as": "stop_name",
+            "label": chosen[0].name,
+        }
+
+    # 4. Geokodeerimine Maa-ameti In-ADS kaudu (aadressid ja huvipunktid)
+    try:
+        geocoded = await api_client.geocode_address(raw, limit=1, prefer_tallinn=True)
+        if geocoded:
+            addr = geocoded[0]
+            nearby = store.get_nearby_stops(
+                addr.lat, addr.lng, radius_meters=walk_radius_m, limit=max_stops * 2
+            )
+            active_nearby = [s for s in nearby if s.routes]
+            chosen = (active_nearby or nearby)[:max_stops]
+            if chosen:
+                return chosen, {
+                    "query": location_query,
+                    "resolved_as": "address_inads",
+                    "label": addr.address,
+                    "lat": addr.lat,
+                    "lng": addr.lng,
+                    "map_url": addr.map_url,
+                }
+    except Exception as exc:
+        logger.debug("In-ADS fallback ebaõnnestus päringule '%s': %s", raw, exc)
+
+    # 5. Lõplik fallback tavalistele peatusevastetele
+    if matched:
+        active_fb = [s for s in matched if s.routes]
+        chosen = (active_fb or matched)[:max_stops]
+        return chosen, {
+            "query": location_query,
+            "resolved_as": "stop_fallback",
+            "label": chosen[0].name,
+        }
+
+    return [], {"query": location_query, "resolved_as": "not_found"}
+
+
+# ============================================================================
+# 1. PEATUSTE JA AADRESSIDE TÖÖRIISTAD (STOPS & GEOCODING TOOLS)
 # ============================================================================
 
 
 @server.tool(
     name="search_stops",
-    description="Otsib Tallinna ja Harjumaa ühistranspordipeatusi nime, tänava või koodi järgi. Tagastab peatuse andmed, koordinaadid ja seal peatuvad liinid.",
+    description=(
+        "Otsib Tallinna ja Harjumaa ühistranspordipeatusi nime, tänava, linnaosa, linna või koodi järgi "
+        "(toetab ka täpitähtedeta otsingut, nt 'Oismae', 'Ulemiste', 'Vabaduse valjak'). "
+        "Tagastab peatuse andmed, koordinaadid ja seal peatuvad liinid."
+    ),
     annotations=SAFE_READ_ONLY_ANNOTATIONS,
     meta=SAFE_TOOL_META,
 )
@@ -158,11 +372,12 @@ async def search_stops(
 ) -> Dict[str, Any]:
     """
     Args:
-        query: Peatuse nimi (nt 'Oblika tee', 'Viru', 'Vabaduse väljak') või kood.
+        query: Peatuse nimi (nt 'Oblika tee', 'Viru', 'Vabaduse valjak', 'Oismae'), tänav või kood.
         limit: Maksimaalne tulemuste arv (vaikimisi 10).
     """
     await _ensure_store()
-    stops = store.search_stops(query, limit=limit)
+    safe_limit = _clamp_limit(limit, max_val=100)
+    stops = store.search_stops(query, limit=safe_limit)
     return {
         "query": query,
         "count": len(stops),
@@ -181,29 +396,22 @@ async def get_stop_info(
 ) -> Dict[str, Any]:
     """
     Args:
-        stop_id_or_siri_id: Peatuse kood (nt '19001-1'), SIRI ID (nt '1579') või täpne nimi.
+        stop_id_or_siri_id: Peatuse kood (nt '19001-1'), SIRI ID (nt '1579') või nimi.
     """
     await _ensure_store()
     raw = stop_id_or_siri_id.strip()
     if not raw:
         return {"error": "Peatuse identifikaator on tühi."}
 
-    # Otsi ID järgi
     if raw in store.stops_by_id:
         return store.stops_by_id[raw].model_dump()
 
-    # Otsi SIRI ID järgi
     if raw.isdigit():
         siri_int = int(raw)
         if siri_int in store.stops_by_siri_id:
             return store.stops_by_siri_id[siri_int].model_dump()
 
-    # Otsi täpse nime järgi
-    for stop in store.stops_list:
-        if stop.name.lower() == raw.lower():
-            return stop.model_dump()
-
-    # Lõdvem otsing
+    # search_stops eelistab täpset nimevastet ja aktiivsete liinidega platvormi tühjade ees
     matches = store.search_stops(raw, limit=1)
     if matches:
         return matches[0].model_dump()
@@ -231,46 +439,72 @@ async def get_nearby_stops(
         limit: Maksimaalne peatuste arv (vaikimisi 10).
     """
     await _ensure_store()
+    safe_radius = _clamp_radius(radius_meters)
+    safe_limit = _clamp_limit(limit, max_val=100)
     stops = store.get_nearby_stops(
-        lat=lat, lng=lng, radius_meters=radius_meters, limit=limit
+        lat=lat, lng=lng, radius_meters=safe_radius, limit=safe_limit
     )
     return {
         "lat": lat,
         "lng": lng,
-        "radius_meters": radius_meters,
+        "radius_meters": safe_radius,
         "count": len(stops),
         "stops": [s.model_dump() for s in stops],
     }
 
 
-# ============================================================================
-# 2. VÄLJUMISTE TÖÖRIISTAD (DEPARTURES & SIRI)
-# ============================================================================
+@server.tool(
+    name="geocode_address",
+    description=(
+        "Otsib Eesti aadresse ja huvipunkte (nt 'Telliskivi 60a', 'Lennujaam', 'Pirita rand', 'Männiku tee 100') "
+        "Maa-ameti ametliku In-ADS teenuse kaudu (Tallinna ja Harjumaa eelistusega) ning tagastab koordinaadid, "
+        "kaardilingi ja lähimad ühistranspordipeatused."
+    ),
+    annotations=SAFE_REALTIME_ANNOTATIONS,
+    meta=SAFE_TOOL_META,
+)
+async def geocode_address(
+    query: str,
+    limit: int = 3,
+    nearby_stops_radius_m: int = 500,
+) -> Dict[str, Any]:
+    """
+    Args:
+        query: Aadress, tänav või huvipunkt Tallinnas/Harjumaal (nt 'Telliskivi 60a', 'Rotermanni', 'Lennujaam').
+        limit: Maksimaalne aadressivastete arv (vaikimisi 3).
+        nearby_stops_radius_m: Raadius lähimate peatuste leidmiseks esimese vaste ümber (vaikimisi 500m).
+    """
+    if not query.strip():
+        return {"query": query, "count": 0, "addresses": [], "nearby_stops": [], "error": "Aadressipäring on tühi."}
+
+    await _ensure_store()
+    safe_limit = _clamp_limit(limit, max_val=20)
+    safe_radius = _clamp_radius(nearby_stops_radius_m, max_val=5000)
+    addresses = await api_client.geocode_address(query, limit=safe_limit, prefer_tallinn=True)
+    if not addresses:
+        return {
+            "query": query,
+            "count": 0,
+            "addresses": [],
+            "nearby_stops": [],
+            "error": f"Aadressi '{query}' ei leitud Maa-ameti In-ADS registrist.",
+        }
+
+    top = addresses[0]
+    nearby = store.get_nearby_stops(
+        lat=top.lat, lng=top.lng, radius_meters=safe_radius, limit=8
+    )
+    return {
+        "query": query,
+        "count": len(addresses),
+        "addresses": [a.model_dump() for a in addresses],
+        "nearby_stops": [s.model_dump() for s in nearby],
+    }
 
 
-def _normalize_route_filter(
-    route_str: Optional[str],
-) -> Tuple[Optional[str], Optional[TransportType]]:
-    """Normaliseerib liinifiltri ja tuvastab valikulise transpordiliigi (nt 'tramm 3' -> ('T3', TransportType.TRAM))."""
-    if not route_str:
-        return None, None
-    raw = route_str.strip().upper()
-    for pfx in ("TRAMM ", "TRAM "):
-        if raw.startswith(pfx):
-            clean = raw[len(pfx) :].strip()
-            return (f"T{clean}" if not clean.startswith("T") else clean), TransportType.TRAM
-    for pfx in ("TROLL ", "TROL "):
-        if raw.startswith(pfx):
-            return raw[len(pfx) :].strip(), TransportType.TROLLEY
-    for pfx in ("BUSS ", "BUS "):
-        if raw.startswith(pfx):
-            return raw[len(pfx) :].strip(), TransportType.BUS
-    for pfx in ("LIIN ", "LINE "):
-        if raw.startswith(pfx):
-            raw = raw[len(pfx) :].strip()
-            break
-    req_type = TransportType.TRAM if raw.startswith("T") and raw[1:].isdigit() else None
-    return raw, req_type
+# ============================================================================
+# 2. VÄLJUMISTE JA SÕIDUPLAANIDE TÖÖRIISTAD (DEPARTURES, SIRI & GTFS SCHEDULE)
+# ============================================================================
 
 
 @server.tool(
@@ -278,9 +512,9 @@ def _normalize_route_filter(
     description=(
         "Pärib Tallinna transpordiameti SIRI reaalajas andmevoost järgmised väljumised valitud peatusest "
         "(reaalajas kellaaeg, graafikuaeg, hälve, madalapõhjalisus). Seob iga väljumisega intelligentse "
-        "algoritmiga (marsruudi suund, peatuste järjekord, liikumisvektor, aja/vahemaa suhe) reaalselt läheneva "
-        "sõiduki GPS-i, lisades väljale 'map_url' Google Maps kaardilingi, 'vehicle_number' (garaažinumbri), "
-        "'vehicle_status' ('läheneb', 'peatuses', 'lõpp-peatuses ootel') ja 'vehicle_match_confidence'."
+        "algoritmiga (Matching V2.1: marsruudi peatuste ahel, liikumisvektor, teekonnapikkus) reaalselt läheneva "
+        "sõiduki GPS-i, lisades 'map_url', 'vehicle_number', 'vehicle_stops_away', 'vehicle_current_stop', "
+        "'vehicle_next_stop', 'vehicle_status' ja 'vehicle_match_confidence'. Toetab ka aadressi sisestamist."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
     meta=SAFE_TOOL_META,
@@ -292,54 +526,34 @@ async def get_departures(
 ) -> Dict[str, Any]:
     """
     Args:
-        stop: Peatuse nimi (nt 'Oblika tee'), kood (nt '19001-1') või SIRI ID (nt '1579').
-        route_filter: Valikuline liinifilter (nt '8', '8A', '48', 'T6').
+        stop: Peatuse nimi (nt 'Oblika tee', 'Oismae'), kood (nt '19001-1'), SIRI ID (nt '1579') või aadress.
+        route_filter: Valikuline liinifilter (nt '8', '8A', '48', 'T6', 'tramm 3').
         limit: Maksimaalne väljumiste arv (vaikimisi 10).
     """
-    await _ensure_store()
     raw = stop.strip()
+    if not raw:
+        return {"error": "Peatuse nimi või kood on tühi.", "departures": []}
 
-    target_stops = []
-    # 1. Kontrolli kas on SiriID
-    if raw.isdigit() and int(raw) in store.stops_by_siri_id:
-        target_stops.append(store.stops_by_siri_id[int(raw)])
-    elif raw in store.stops_by_id:
-        target_stops.append(store.stops_by_id[raw])
-    else:
-        # Otsi nime järgi peatused
-        matched = store.search_stops(raw, limit=8)
-        exact_matches = [
-            s for s in matched if s.name.lower() == raw.lower() and s.siri_id is not None
-        ]
-        if exact_matches:
-            target_stops.extend(exact_matches)
-        else:
-            for s in matched:
-                if s.siri_id is not None:
-                    target_stops.append(s)
-                    if len(target_stops) >= 4:
-                        break
+    await _ensure_store()
+    safe_limit = _clamp_limit(limit, max_val=100)
 
-    if not target_stops:
-        return {
-            "error": f"Peatust '{stop}' ei leitud või sellel puudub SIRI reaalaja kood.",
-            "departures": [],
-        }
+    resolved_stops, res_meta = await _resolve_location_to_stops(raw, max_stops=8, walk_radius_m=450)
+    valid_stops = [s for s in resolved_stops if s.siri_id is not None]
+    if res_meta.get("resolved_as") in ("address_inads", "coordinates", "stop_fallback", "stop_name"):
+        valid_stops = valid_stops[:4]
 
-    valid_stops = [s for s in target_stops if s.siri_id is not None]
     if not valid_stops:
         return {
-            "error": f"Peatusel '{stop}' puuduvad aktiivsed SIRI reaalaja koodid.",
+            "error": f"Peatust '{stop}' ei leitud või sellel puuduvad aktiivsed SIRI reaalaja koodid.",
             "departures": [],
         }
 
-    # Normaliseeri liinifilter (toetab nt 'tramm 3', 'buss 3', 'T3', '3')
     target_filter, filter_req_type = _normalize_route_filter(route_filter)
 
-    # Päri kõigi platvormide väljumised ja aktiivsed GPS sõidukid paralleelselt
     async def _fetch_platform(s: Stop):
+        if s.siri_id is None:
+            return s, [], None
         try:
-            assert s.siri_id is not None
             deps = await api_client.fetch_departures(s.siri_id)
             return s, deps, None
         except Exception as exc:
@@ -353,11 +567,10 @@ async def get_departures(
             return []
 
     fetch_tasks = [_fetch_platform(s) for s in valid_stops]
-    results = await asyncio.gather(
+    fetch_results, active_vehicles = await asyncio.gather(
         asyncio.gather(*fetch_tasks),
         _safe_fetch_vehicles(),
     )
-    fetch_results, active_vehicles = results
 
     all_departures = []
     platforms_info = []
@@ -368,17 +581,8 @@ async def get_departures(
             continue
 
         for d in deps:
-            if target_filter:
-                if filter_req_type and d.transport_type != filter_req_type:
-                    continue
-                d_num = d.route_num.upper()
-                matches = (
-                    d_num == target_filter
-                    or (d.transport_type == TransportType.TRAM and d_num == f"T{target_filter}")
-                    or (target_filter.startswith("T") and d_num == target_filter[1:] and d.transport_type == TransportType.TRAM)
-                )
-                if not matches:
-                    continue
+            if not _route_matches_filter(d.route_num, d.transport_type, target_filter, filter_req_type):
+                continue
             dep_dict = d.model_dump()
             dep_dict["stop_name"] = s.name
             dep_dict["stop_id"] = s.id
@@ -401,21 +605,27 @@ async def get_departures(
             }
         )
 
-    # Sorteeri väljumised järelejäänud aja järgi
     all_departures.sort(key=lambda x: x["remaining_seconds"])
 
-    # Seome iga väljumisega reaalselt läheneva sõiduki intelligentse algoritmi abil
-    used_vehicles: set[str] = set()
+    # Kasutatud sõidukid piiritletakse peatuse (stop_id) kaupa, et sama buss saaks sobituda järjestikustele platvormidele
+    used_by_stop: Dict[str, set[str]] = {}
     for dep in all_departures:
-        best_v, v_status, v_conf, v_dist = store.find_matching_vehicle(
+        stop_key = str(dep.get("stop_id") or "")
+        stop_used = used_by_stop.setdefault(stop_key, set())
+        best_v, v_status, v_conf, v_dist, extra = store.find_matching_vehicle(
             dep=dep,
             active_vehicles=active_vehicles,
-            used_vehicles=used_vehicles,
+            used_vehicles=stop_used,
         )
         if best_v is not None:
-            used_vehicles.add(best_v.vehicle_number)
+            if best_v.vehicle_number:
+                stop_used.add(best_v.vehicle_number)
             dep["vehicle_number"] = best_v.vehicle_number
             dep["vehicle_distance_m"] = v_dist
+            dep["vehicle_route_distance_m"] = extra["route_distance_m"]
+            dep["vehicle_stops_away"] = extra["stops_away"]
+            dep["vehicle_current_stop"] = extra["current_stop"]
+            dep["vehicle_next_stop"] = extra["next_stop"]
             dep["vehicle_lat"] = best_v.lat
             dep["vehicle_lng"] = best_v.lng
             dep["map_url"] = best_v.map_url
@@ -424,23 +634,118 @@ async def get_departures(
         else:
             dep["vehicle_number"] = None
             dep["vehicle_distance_m"] = None
+            dep["vehicle_route_distance_m"] = None
+            dep["vehicle_stops_away"] = None
+            dep["vehicle_current_stop"] = None
+            dep["vehicle_next_stop"] = None
             dep["vehicle_lat"] = None
             dep["vehicle_lng"] = None
             dep["map_url"] = None
             dep["vehicle_status"] = v_status
             dep["vehicle_match_confidence"] = v_conf
 
-    return {
+    resp: Dict[str, Any] = {
         "searched_stop": stop,
         "platforms_queried": platforms_info,
-        "departures_count": len(all_departures[:limit]),
-        "departures": all_departures[:limit],
+        "departures_count": len(all_departures[:safe_limit]),
+        "departures": all_departures[:safe_limit],
+    }
+    if res_meta.get("resolved_as") == "address_inads" and res_meta.get("label"):
+        resp["resolved_via_address"] = res_meta["label"]
+    return resp
+
+
+@server.tool(
+    name="get_schedule",
+    description=(
+        "Pärib Tallinna ühistranspordi (bussid, trammid, trollid) ametliku GTFS sõiduplaani kindla peatuse, "
+        "kuupäeva ('today', 'tomorrow' või 'YYYY-MM-DD') ja kellaajavahemiku jaoks. "
+        "Tagastab ka kogu päeva esimese ja viimase väljumise (sobib küsimusteks nagu 'mis kell läheb homme esimene buss' "
+        "või 'mis kell läheb viimane tramm')."
+    ),
+    annotations=SAFE_READ_ONLY_ANNOTATIONS,
+    meta=SAFE_TOOL_META,
+)
+async def get_schedule(
+    stop: str,
+    route_filter: Optional[str] = None,
+    date: Optional[str] = None,
+    from_time: Optional[str] = None,
+    to_time: Optional[str] = None,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """
+    Args:
+        stop: Peatuse nimi (nt 'Oblika tee', 'Viru'), kood (nt '19001-1') või SIRI ID.
+        route_filter: Valikuline liinifilter (nt '8', 'T4', 'tramm 4', 'troll 81').
+        date: Kuupäev: 'today', 'tomorrow', 'täna', 'homme' või 'YYYY-MM-DD' (vaikimisi täna).
+        from_time: Alguskellaaeg formaadis 'HH:MM' (tänase päeva puhul vaikimisi praegune aeg, tulevikus '00:00').
+        to_time: Valikuline lõppkellaaeg formaadis 'HH:MM' (nt '23:59' või üle kesköö '01:00'/'25:00').
+        limit: Maksimaalne väljumiste arv (vaikimisi 20).
+    """
+    if not stop.strip():
+        return {"error": "Peatuse nimi või kood on tühi.", "departures": []}
+
+    await _ensure_store()
+    safe_limit = _clamp_limit(limit, max_val=100)
+    try:
+        target_date, is_today = parse_target_date(date)
+    except ValueError:
+        return {"error": f"Vigane kuupäev '{date}'. Kasuta formaati 'YYYY-MM-DD', 'today' või 'tomorrow'."}
+
+    if from_time:
+        from_sec = parse_gtfs_time_to_seconds(from_time)
+        if from_sec is None:
+            return {"error": f"Vigane alguskellaaeg '{from_time}'. Kasuta formaati 'HH:MM'."}
+    elif is_today:
+        now_tln = datetime.now(TALLINN_TZ)
+        from_sec = now_tln.hour * 3600 + now_tln.minute * 60
+    else:
+        from_sec = 0
+
+    to_sec: Optional[int] = None
+    if to_time:
+        to_sec = parse_gtfs_time_to_seconds(to_time)
+        if to_sec is None:
+            return {"error": f"Vigane lõppkellaaeg '{to_time}'. Kasuta formaati 'HH:MM'."}
+        # Üle kesköö ulatuv ajavahemik, nt from_time="23:00", to_time="01:00"
+        if to_sec < from_sec:
+            to_sec += 86400
+
+    stops, meta = await _resolve_location_to_stops(stop, max_stops=6, walk_radius_m=450)
+    if not stops:
+        return {"error": f"Peatust '{stop}' ei leitud.", "departures": []}
+
+    target_filter, filter_req_type = _normalize_route_filter(route_filter)
+    stop_codes = [s.id for s in stops]
+
+    sched = await gtfs_store.get_schedule(
+        stop_codes=stop_codes,
+        target_date=target_date,
+        route_num=target_filter,
+        transport_type=filter_req_type,
+        from_seconds=from_sec,
+        to_seconds=to_sec,
+        limit=safe_limit,
+    )
+    return {
+        "searched_stop": stop,
+        "resolved": meta,
+        "platforms_queried": [{"stop_id": s.id, "name": s.name, "routes": s.routes} for s in stops],
+        "route_filter": route_filter,
+        "date": sched["date"],
+        "from_time": f"{from_sec // 3600:02d}:{(from_sec % 3600) // 60:02d}",
+        "to_time": to_time,
+        "total_day_departures": sched["total_day_departures"],
+        "first_departure": sched["first_departure"],
+        "last_departure": sched["last_departure"],
+        "count": len(sched["departures"]),
+        "departures": sched["departures"],
     }
 
 
-
 # ============================================================================
-# 3. LIINIDE JA MARSRUUTIDE TÖÖRIISTAD (ROUTES TOOLS)
+# 3. LIINIDE JA TEEKONNAPLANEERIMISE TÖÖRIISTAD (ROUTES & TRIP PLANNER)
 # ============================================================================
 
 
@@ -455,10 +760,18 @@ async def list_routes(
 ) -> Dict[str, Any]:
     """
     Args:
-        transport_type: Valikuline filter: 'bus', 'tram', 'trolley'.
+        transport_type: Valikuline filter: 'bus', 'tram', 'trolley', 'night_bus', 'regional_bus'.
     """
     await _ensure_store()
-    filter_type = TransportType.from_code(transport_type) if transport_type else None
+    filter_type: Optional[TransportType] = None
+    if transport_type:
+        filter_type = TransportType.from_code(transport_type)
+        if filter_type == TransportType.UNKNOWN:
+            return {
+                "error": f"Tundmatu transpordiliik '{transport_type}'. Lubatud: 'bus', 'tram', 'trolley', 'night_bus', 'regional_bus'.",
+                "count": 0,
+                "routes": [],
+            }
 
     results = []
     for route in store.routes_list:
@@ -476,14 +789,7 @@ async def list_routes(
             }
         )
 
-    # Sorteeri
-    results.sort(
-        key=lambda x: (
-            0 if x["route_num"].startswith("T") else 1,
-            int(x["route_num"]) if x["route_num"].isdigit() else 999,
-            x["route_num"],
-        )
-    )
+    results.sort(key=lambda x: _route_sort_key(x["route_num"]))
     return {
         "transport_type": transport_type,
         "count": len(results),
@@ -493,51 +799,67 @@ async def list_routes(
 
 @server.tool(
     name="get_route_details",
-    description="Tagastab konkreetse liini (nt buss nr 8, tramm T6) täielikud detailid: mõlema suuna marsruudid ja peatuste järjestatud nimekirja koos peatuste nimedega.",
-    annotations=SAFE_READ_ONLY_ANNOTATIONS,
+    description=(
+        "Tagastab konkreetse liini (nt buss nr 8, tramm T6, troll 81) täielikud detailid: mõlema suuna marsruudid, "
+        "peatuste järjestatud nimekirja ning vaikimisi ka liinil hetkel reaalajas liikuvate sõidukite tervikpildi "
+        "(järjestatuna suundade kaupa koos hetkepeatuse, kiiruse, kaardilingi ja kokkujooksmise/bunching tuvastusega)."
+    ),
+    annotations=SAFE_REALTIME_ANNOTATIONS,
     meta=SAFE_TOOL_META,
 )
 async def get_route_details(
     route_num: str,
+    include_live_vehicles: bool = True,
 ) -> Dict[str, Any]:
     """
     Args:
-        route_num: Liini number (nt '8', '8A', '48', 'T6', '3').
+        route_num: Liini number (nt '8', '8A', '48', 'T6', 'tramm 3', 'troll 81').
+        include_live_vehicles: Kas lisada liinil hetkel sõitvate sõidukite reaalajas paigutus (vaikimisi True).
     """
     await _ensure_store()
-    raw = route_num.strip().upper()
+    norm_num, req_type = _normalize_route_filter(route_num)
+    if not norm_num:
+        return {"error": f"Liini '{route_num}' ei leitud."}
 
-    is_tram = any(raw.startswith(p) for p in ("TRAMM ", "TRAM "))
-    is_bus = any(raw.startswith(p) for p in ("BUSS ", "BUS "))
-    is_trol = any(raw.startswith(p) for p in ("TROLL ", "TROL "))
-
-    # Eemalda tavalised prefiksid
-    for prefix in ("BUSS ", "TRAMM ", "TROLL ", "BUS ", "TRAM ", "TROL ", "LIIN ", "LINE "):
-        if raw.startswith(prefix):
-            raw = raw[len(prefix) :].strip()
-
-    num = raw
-    route = None
-
-    if is_tram:
-        route = store.routes_by_num.get(f"T{num}") or store.routes_by_num.get(num)
-    else:
-        route = store.routes_by_num.get(num)
-        if not route and not num.startswith("T"):
-            route = store.routes_by_num.get(f"T{num}")
-
-    if not route:
-        # Proovi leida tõstutundetult
-        for k, v in store.routes_by_num.items():
-            if k.upper() == num:
-                route = v
-                break
+    route = store.get_route(norm_num, req_type)
+    if not route and req_type is None:
+        route = store.get_route(norm_num)
 
     if not route:
         return {"error": f"Liini '{route_num}' ei leitud."}
 
+    live_by_dir_idx: Dict[int, List[Dict[str, Any]]] = {}
+    unassigned_vehicles: List[Dict[str, Any]] = []
+    total_active = 0
+    if include_live_vehicles:
+        try:
+            active_vehicles = await store.get_active_vehicles()
+            for v in active_vehicles:
+                if not _route_matches_filter(v.route_num, v.transport_type, route.route_num.upper(), route.transport_type):
+                    continue
+                total_active += 1
+                dir_idx, _, curr_stop, next_stop, s_idx = store.locate_vehicle_on_route_indexed(v)
+                v_entry = {
+                    "vehicle_number": v.vehicle_number,
+                    "destination": v.destination,
+                    "stop_index": s_idx,
+                    "current_stop_name": curr_stop,
+                    "next_stop_name": next_stop,
+                    "speed_kmh": v.speed_kmh,
+                    "low_floor": v.low_floor,
+                    "lat": v.lat,
+                    "lng": v.lng,
+                    "map_url": v.map_url,
+                }
+                if dir_idx is not None and 0 <= dir_idx < len(route.directions):
+                    live_by_dir_idx.setdefault(dir_idx, []).append(v_entry)
+                else:
+                    unassigned_vehicles.append(v_entry)
+        except Exception as exc:
+            logger.warning("Reaalajas sõidukite laadimine liini detailidele ebaõnnestus: %s", exc)
+
     directions_data = []
-    for d in route.directions:
+    for dir_i, d in enumerate(route.directions):
         stops_info = []
         for sid in d.stops:
             s_obj = store.stops_by_id.get(sid)
@@ -550,25 +872,55 @@ async def get_route_details(
                     "lng": s_obj.lng if s_obj else None,
                 }
             )
-        directions_data.append(
-            {
-                "direction_id": d.direction_id,
-                "name": d.name,
-                "stops": stops_info,
-            }
-        )
+        dir_entry: Dict[str, Any] = {
+            "direction_id": d.direction_id,
+            "name": d.name,
+            "stops_count": len(stops_info),
+            "stops": stops_info,
+        }
+        if include_live_vehicles:
+            dir_vehicles = sorted(
+                live_by_dir_idx.get(dir_i, []),
+                key=lambda x: x["stop_index"] if x["stop_index"] is not None else -1,
+            )
+            last_stop_idx = len(d.stops) - 1
+            for idx, v_item in enumerate(dir_vehicles):
+                s_curr = v_item["stop_index"]
+                if (
+                    idx + 1 < len(dir_vehicles)
+                    and s_curr is not None
+                    and dir_vehicles[idx + 1]["stop_index"] is not None
+                ):
+                    s_ahead = dir_vehicles[idx + 1]["stop_index"]
+                    gap = s_ahead - s_curr
+                    v_item["stops_gap_to_ahead"] = gap
+                    # Ära märgi lõpp-peatustes seisvaid busse kokkujooksmiseks (bunching)
+                    in_service_segment = (0 < s_curr < last_stop_idx) and (0 < s_ahead < last_stop_idx)
+                    v_item["bunching"] = in_service_segment and gap <= 1
+                else:
+                    v_item["stops_gap_to_ahead"] = None
+                    v_item["bunching"] = False
+            dir_entry["active_vehicles_count"] = len(dir_vehicles)
+            dir_entry["active_vehicles"] = dir_vehicles
 
-    return {
+        directions_data.append(dir_entry)
+
+    result: Dict[str, Any] = {
         "route_num": route.route_num,
         "transport_type": route.transport_type.value,
         "operator": route.operator,
         "directions": directions_data,
     }
+    if include_live_vehicles:
+        result["total_active_vehicles"] = total_active
+        if unassigned_vehicles:
+            result["unassigned_vehicles"] = unassigned_vehicles
+    return result
 
 
 @server.tool(
     name="find_direct_routes",
-    description="Leiab otseliinid kahe peatuse vahel (ilma ümberistumiseta) ja kuvab peatuste arvu nende vahel.",
+    description="Leiab otseliinid kahe peatuse vahel (ilma ümberistumiseta), kuvades peatuste arvu ja eeldatava sõiduaja minutites.",
     annotations=SAFE_READ_ONLY_ANNOTATIONS,
     meta=SAFE_TOOL_META,
 )
@@ -583,15 +935,234 @@ async def find_direct_routes(
         to_stop: Sihtpeatuse nimi või kood (nt 'Balti jaam').
         limit: Maksimaalne tulemuste arv (vaikimisi 15, sorditud lühima sõidu järgi).
     """
+    if not from_stop.strip() or not to_stop.strip():
+        return {
+            "from_stop": from_stop,
+            "to_stop": to_stop,
+            "error": "Lähte- ja sihtpeatus peavad olema määratud.",
+            "count": 0,
+            "direct_routes": [],
+        }
+
     await _ensure_store()
+    safe_limit = _clamp_limit(limit, max_val=100)
     direct_routes = store.find_direct_routes(
-        from_stop_query=from_stop, to_stop_query=to_stop, limit=limit
+        from_stop_query=from_stop, to_stop_query=to_stop, limit=safe_limit
     )
+
+    seg_keys = [
+        (item["route_num"], item["transport_type"], item["from_stop_id"], item["to_stop_id"])
+        for item in direct_routes
+    ]
+    seg_durations = await gtfs_store.get_segment_travel_minutes_batch(seg_keys)
+
+    for item, key in zip(direct_routes, seg_keys):
+        gtfs_min = seg_durations.get(key)
+        item["estimated_minutes"] = gtfs_min if gtfs_min is not None else max(2, round(item["stops_between"] * 1.8))
+        item["duration_source"] = "gtfs_schedule" if gtfs_min is not None else "estimate"
+
     return {
         "from_stop": from_stop,
         "to_stop": to_stop,
         "count": len(direct_routes),
         "direct_routes": direct_routes,
+    }
+
+
+@server.tool(
+    name="plan_trip",
+    description=(
+        "Planeerib ühistransporditeekonna kahe punkti vahel Tallinnas (0 või 1 ümberistumisega). "
+        "Sisendiks sobib peatuse nimi (ka täpitähtedeta), kood, aadress/huvipunkt (nt 'Telliskivi 60a', 'Lennujaam', "
+        "'Pirita rand' Maa-ameti In-ADS kaudu) või koordinaadid ('59.4369, 24.7535'). "
+        "Arvestab jalutuskäiku naaberplatvormide vahel, lisab sõiduaja minutites ja reaalajas SIRI järgmised väljumised."
+    ),
+    annotations=SAFE_REALTIME_ANNOTATIONS,
+    meta=SAFE_TOOL_META,
+)
+async def plan_trip(
+    origin: str,
+    destination: str,
+    max_transfers: int = 1,
+    include_realtime: bool = True,
+    limit: int = 5,
+) -> Dict[str, Any]:
+    """
+    Args:
+        origin: Lähtepunkt — peatuse nimi/kood, aadress/huvipunkt (nt 'Telliskivi 60a') või 'lat,lng'.
+        destination: Sihtpunkt — peatuse nimi/kood, aadress/huvipunkt (nt 'Lennujaam') või 'lat,lng'.
+        max_transfers: Maksimaalne ümberistumiste arv: 0 (ainult otseliinid) või 1 (vaikimisi 1).
+        include_realtime: Kas lisada reaalajas SIRI järgmised väljumised (vaikimisi True).
+        limit: Maksimaalne teekonnavariantide arv (vaikimisi 5).
+    """
+    if not origin.strip() or not destination.strip():
+        return {"error": "Lähte- ja sihtpunkt peavad olema määratud.", "options": []}
+
+    await _ensure_store()
+    safe_limit = _clamp_limit(limit, max_val=20)
+    safe_transfers = max(0, min(1, max_transfers))
+
+    (from_stops, origin_meta), (to_stops, dest_meta) = await asyncio.gather(
+        _resolve_location_to_stops(origin, max_stops=8, walk_radius_m=600),
+        _resolve_location_to_stops(destination, max_stops=8, walk_radius_m=600),
+    )
+
+    if not from_stops:
+        return {
+            "origin": origin_meta,
+            "destination": dest_meta,
+            "error": f"Lähtepunkti '{origin}' lähedalt ei leitud ühistranspordipeatusi.",
+            "options": [],
+        }
+    if not to_stops:
+        return {
+            "origin": origin_meta,
+            "destination": dest_meta,
+            "error": f"Sihtpunkti '{destination}' lähedalt ei leitud ühistranspordipeatusi.",
+            "options": [],
+        }
+
+    # Võtame reaalaja hindamiseks suurema hulga kandidaate, et ööliinid ei tõrjuks aktiivseid päevaseid liine välja
+    candidate_pool_size = max(safe_limit * 3, 12) if include_realtime else safe_limit
+    candidates = store.plan_trip_candidates(
+        from_stops=from_stops,
+        to_stops=to_stops,
+        max_transfers=safe_transfers,
+        limit=candidate_pool_size,
+    )
+
+    if not candidates:
+        return {
+            "origin": origin_meta,
+            "destination": dest_meta,
+            "count": 0,
+            "options": [],
+            "note": "Otseliini ega 1 ümberistumisega ühendust ei leitud antud punktide vahel.",
+        }
+
+    # Mitteblokeeriv partii-päring kõigi etappide GTFS sõiduaegadele
+    seg_keys = [
+        (leg["route_num"], leg["transport_type"], leg["from_stop_id"], leg["to_stop_id"])
+        for opt in candidates
+        for leg in opt["legs"]
+    ]
+    seg_durations = await gtfs_store.get_segment_travel_minutes_batch(seg_keys)
+
+    for opt in candidates:
+        total_ride_min = 0
+        for leg in opt["legs"]:
+            key = (leg["route_num"], leg["transport_type"], leg["from_stop_id"], leg["to_stop_id"])
+            gtfs_min = seg_durations.get(key)
+            ride_min = gtfs_min if gtfs_min is not None else max(2, round(leg["stops_between"] * 1.8))
+            leg["estimated_minutes"] = ride_min
+            leg["duration_source"] = "gtfs_schedule" if gtfs_min is not None else "estimate"
+            total_ride_min += ride_min
+        walk_min = round(opt.get("walk_meters", 0) / 75.0)
+        opt["estimated_ride_minutes"] = total_ride_min
+        opt["estimated_walk_minutes"] = walk_min
+        opt["estimated_total_minutes"] = total_ride_min + walk_min + (4 if opt["transfers"] else 0)
+
+    candidates.sort(key=lambda x: (x["estimated_total_minutes"], x["transfers"], x["total_stops"]))
+
+    if include_realtime:
+        siri_ids_needed: set[int] = set()
+        for opt in candidates:
+            for leg in opt["legs"]:
+                if leg.get("from_siri_id") is not None:
+                    siri_ids_needed.add(int(leg["from_siri_id"]))
+
+        async def _safe_siri(sid: int):
+            try:
+                return sid, await api_client.fetch_departures(sid)
+            except Exception as exc:
+                logger.debug("SIRI päring ebaõnnestus plan_trip sees (siri_id=%s): %s", sid, exc)
+                return sid, []
+
+        siri_pairs = await asyncio.gather(*(_safe_siri(sid) for sid in siri_ids_needed))
+        siri_map = dict(siri_pairs)
+
+        for opt in candidates:
+            first_leg_arrival_min: Optional[int] = None
+            final_walk_min = round(opt["legs"][-1].get("to_walk_m", 0) / 75.0)
+
+            for leg_idx, leg in enumerate(opt["legs"]):
+                sid = leg.get("from_siri_id")
+                deps = siri_map.get(sid, []) if sid is not None else []
+                leg_type = TransportType.from_code(leg["transport_type"])
+                leg_r_num = leg["route_num"].upper()
+                route_deps = [
+                    d
+                    for d in deps
+                    if _route_matches_filter(d.route_num, d.transport_type, leg_r_num, leg_type)
+                ]
+                # Eelista etapi suunaga klappivaid väljumisi (väldib vastassuuna sobitamist ühispeatustes)
+                dir_deps = [d for d in route_deps if _departure_matches_direction(d.destination, leg["direction_name"])]
+                matching_deps = dir_deps if dir_deps else route_deps
+                matching_deps.sort(key=lambda d: d.remaining_seconds)
+
+                if leg_idx == 0:
+                    walk_start_min = round(leg.get("from_walk_m", 0) / 75.0)
+                    catchable_leg1 = [d for d in matching_deps if d.remaining_minutes >= walk_start_min]
+                    chosen_leg1 = catchable_leg1[:3] if catchable_leg1 else matching_deps[:2]
+                    leg["next_departures"] = [
+                        {
+                            "expected_time": d.expected_time,
+                            "remaining_minutes": d.remaining_minutes,
+                            "delay_text": d.delay_text,
+                            "destination": d.destination,
+                            "low_floor": d.low_floor,
+                        }
+                        for d in chosen_leg1
+                    ]
+                    if catchable_leg1:
+                        first_leg_arrival_min = catchable_leg1[0].remaining_minutes + leg["estimated_minutes"]
+                else:
+                    transfer_walk_min = max(1, round(leg.get("transfer_walk_m", 0) / 70.0))
+                    min_board_min = (first_leg_arrival_min or 0) + transfer_walk_min
+                    catchable = [d for d in matching_deps if d.remaining_minutes >= min_board_min]
+                    chosen = catchable[:3] if catchable else matching_deps[:2]
+                    leg["next_departures"] = [
+                        {
+                            "expected_time": d.expected_time,
+                            "remaining_minutes": d.remaining_minutes,
+                            "delay_text": d.delay_text,
+                            "destination": d.destination,
+                            "low_floor": d.low_floor,
+                        }
+                        for d in chosen
+                    ]
+                    if first_leg_arrival_min is not None and catchable:
+                        wait_min = catchable[0].remaining_minutes - first_leg_arrival_min
+                        opt["transfer_wait_minutes"] = wait_min
+                        opt["realtime_total_minutes"] = (
+                            catchable[0].remaining_minutes + leg["estimated_minutes"] + final_walk_min
+                        )
+
+            if opt["transfers"] == 0 and first_leg_arrival_min is not None:
+                opt["realtime_total_minutes"] = first_leg_arrival_min + final_walk_min
+
+        # Järjesta ümber reaalse kogukestuse alusel ENNE [:safe_limit] lõikamist
+        candidates.sort(
+            key=lambda x: (
+                0 if x.get("realtime_total_minutes") is not None else 1,
+                x.get("realtime_total_minutes")
+                if x.get("realtime_total_minutes") is not None
+                else x["estimated_total_minutes"] + 30,
+                x["transfers"],
+                x["estimated_total_minutes"],
+            )
+        )
+
+    top_options = candidates[:safe_limit]
+    for opt in top_options:
+        opt.pop("score", None)
+
+    return {
+        "origin": origin_meta,
+        "destination": dest_meta,
+        "max_transfers": safe_transfers,
+        "count": len(top_options),
+        "options": top_options,
     }
 
 
@@ -604,9 +1175,9 @@ async def find_direct_routes(
     name="get_vehicle_locations",
     description=(
         "Pärib Tallinna ühistranspordi sõidukite reaalajas GPS asukohad (koordinaadid, kiirus km/h, liikumissuund, "
-        "sihtkoht, garaažinumber). Igal sõidukil on kaasas 'map_url' (Google Maps link), mida agent saab esitada "
-        "klikitava kaardilingina. Toetab filtreerimist liini, transpordiliigi, sihtkoha, garaažinumbri ning "
-        "peatuse või koordinaatide läheduse järgi (sorteerib automaatselt lähimad ette)."
+        "sihtkoht, garaažinumber, hetkepeatus 'current_stop_name', järgmine peatus 'next_stop_name' ja Google Maps 'map_url'). "
+        "Toetab filtreerimist liini, transpordiliigi, sihtkoha, garaažinumbri ning asukoha läheduse (peatuse või koordinaatide "
+        "ja valikulise raadiuse 'radius_meters') järgi, reastades lähimad sõidukid automaatselt ette."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
     meta=SAFE_TOOL_META,
@@ -619,6 +1190,7 @@ async def get_vehicle_locations(
     near_stop: Optional[str] = None,
     near_lat: Optional[float] = None,
     near_lng: Optional[float] = None,
+    radius_meters: Optional[int] = None,
     limit: int = 100,
 ) -> Dict[str, Any]:
     """
@@ -627,58 +1199,94 @@ async def get_vehicle_locations(
         transport_type: Valikuline transpordiliigi filter: 'bus', 'tram', 'trolley', 'night_bus'.
         destination: Valikuline sihtkoha filter (nt 'Väike-Õismäe', 'Äigrumäe').
         vehicle_number: Valikuline konkreetse sõiduki garaažinumber (nt '1243', '3395').
-        near_stop: Valikuline peatuse nimi/kood (nt 'Oblika tee'), mille suhtes sõidukid kauguse järgi reastada.
-        near_lat: Valikuline laiuskraad (WGS84), mille suhtes sõidukid reastada.
-        near_lng: Valikuline pikkuskraad (WGS84), mille suhtes sõidukid reastada.
+        near_stop: Valikuline peatuse nimi/kood (nt 'Oblika tee'), mille suhtes sõidukid kauguse järgi reastada/filtreerida.
+        near_lat: Valikuline laiuskraad (WGS84), mille suhtes sõidukid reastada/filtreerida.
+        near_lng: Valikuline pikkuskraad (WGS84), mille suhtes sõidukid reastada/filtreerida.
+        radius_meters: Valikuline otsinguraadius meetrites (rakendub koos 'near_stop' või 'near_lat'/'near_lng' parameetriga, nt 1500).
         limit: Maksimaalne sõidukite arv (vaikimisi 100).
     """
     await _ensure_store()
-    vehicles = await store.get_active_vehicles()
+    safe_limit = _clamp_limit(limit, max_val=200)
+    safe_radius = _clamp_radius(radius_meters) if radius_meters is not None else None
+
+    filter_type: Optional[TransportType] = None
+    if transport_type:
+        filter_type = TransportType.from_code(transport_type)
+        if filter_type == TransportType.UNKNOWN:
+            return {
+                "error": f"Tundmatu transpordiliik '{transport_type}'. Lubatud: 'bus', 'tram', 'trolley', 'night_bus', 'regional_bus'.",
+                "count": 0,
+                "vehicles": [],
+            }
 
     ref_lat = near_lat
     ref_lng = near_lng
     matched_stop_name = None
-    if near_stop:
-        found_stops = store.search_stops(near_stop, limit=1)
+    if near_stop is not None:
+        near_clean = near_stop.strip()
+        if not near_clean:
+            return {"error": "Parameeter 'near_stop' on tühi.", "count": 0, "vehicles": []}
+        found_stops, res_meta = await _resolve_location_to_stops(near_clean, max_stops=1, walk_radius_m=600)
         if found_stops:
-            ref_lat = found_stops[0].lat
-            ref_lng = found_stops[0].lng
-            matched_stop_name = f"{found_stops[0].name} (ID: {found_stops[0].id})"
+            ref_lat = res_meta.get("lat", found_stops[0].lat)
+            ref_lng = res_meta.get("lng", found_stops[0].lng)
+            matched_stop_name = res_meta.get("label") or f"{found_stops[0].name} (ID: {found_stops[0].id})"
+        else:
+            return {
+                "error": f"Asukohta või peatust '{near_stop}' ei leitud.",
+                "near_stop": near_stop,
+                "count": 0,
+                "vehicles": [],
+            }
 
-    filter_type = TransportType.from_code(transport_type) if transport_type else None
+    vehicles = await store.get_active_vehicles()
+
     target_route, route_req_type = _normalize_route_filter(route_num)
     if route_req_type and not filter_type:
         filter_type = route_req_type
+
+    dest_norm = normalize_text(destination) if destination else ""
+    has_ref = ref_lat is not None and ref_lng is not None
+    lat_margin = (safe_radius / 111_000.0) if (has_ref and safe_radius is not None) else None
+    lng_margin = (safe_radius / 56_000.0) if (has_ref and safe_radius is not None) else None
 
     filtered = []
     for v in vehicles:
         if filter_type and v.transport_type != filter_type:
             continue
-        if target_route:
-            v_num = v.route_num.upper()
-            matches = (
-                v_num == target_route
-                or (v.transport_type == TransportType.TRAM and v_num == f"T{target_route}")
-                or (target_route.startswith("T") and v_num == target_route[1:] and v.transport_type == TransportType.TRAM)
-            )
-            if not matches:
-                continue
+        if target_route and not _route_matches_filter(v.route_num, v.transport_type, target_route, filter_type):
+            continue
         if vehicle_number:
             if v.vehicle_number.strip().lower() != vehicle_number.strip().lower():
                 continue
-        if destination:
-            dest_clean = destination.strip().lower()
-            if dest_clean not in v.destination.lower() and v.destination.lower() not in dest_clean:
+        if dest_norm:
+            v_dest_norm = normalize_text(v.destination)
+            if not v_dest_norm or (dest_norm not in v_dest_norm and v_dest_norm not in dest_norm):
+                continue
+
+        dist: Optional[float] = None
+        if ref_lat is not None and ref_lng is not None:
+            if lat_margin is not None and lng_margin is not None:
+                if abs(v.lat - ref_lat) > lat_margin or abs(v.lng - ref_lng) > lng_margin:
+                    continue
+            dist = haversine_distance(ref_lat, ref_lng, v.lat, v.lng)
+            if safe_radius is not None and dist > safe_radius:
                 continue
 
         v_dict = v.model_dump()
-        if ref_lat is not None and ref_lng is not None:
-            dist = haversine_distance(ref_lat, ref_lng, v.lat, v.lng)
+        if dist is not None:
             v_dict["distance_m"] = int(round(dist))
-        filtered.append(v_dict)
+        filtered.append((v, v_dict))
 
-    if ref_lat is not None and ref_lng is not None:
-        filtered.sort(key=lambda x: x.get("distance_m", float("inf")))
+    if has_ref:
+        filtered.sort(key=lambda x: x[1].get("distance_m", float("inf")))
+
+    output_vehicles = []
+    for v, v_dict in filtered[:safe_limit]:
+        _, curr_stop, next_stop, _ = store.locate_vehicle_on_route(v)
+        v_dict["current_stop_name"] = curr_stop
+        v_dict["next_stop_name"] = next_stop
+        output_vehicles.append(v_dict)
 
     return {
         "route_filter": route_num,
@@ -686,87 +1294,11 @@ async def get_vehicle_locations(
         "destination_filter": destination,
         "vehicle_number_filter": vehicle_number,
         "near_stop": matched_stop_name or near_stop,
-        "count": len(filtered[:limit]),
-        "vehicles": filtered[:limit],
-    }
-
-
-@server.tool(
-    name="get_vehicles_near",
-    description=(
-        "Leiab geograafilistele koordinaatidele (lat, lng) lähimad hetkel liikuvad ühistranspordisõidukid "
-        "(bussid, trammid, trollid) koos kaugusega meetrites ning otsese kaardilingiga ('map_url' Google Maps). "
-        "Võimalik filtreerida ka konkreetse liini ja sihtkoha järgi."
-    ),
-    annotations=SAFE_REALTIME_ANNOTATIONS,
-    meta=SAFE_TOOL_META,
-)
-async def get_vehicles_near(
-    lat: float,
-    lng: float,
-    radius_meters: int = 1500,
-    route_num: Optional[str] = None,
-    transport_type: Optional[str] = None,
-    destination: Optional[str] = None,
-    limit: int = 20,
-) -> Dict[str, Any]:
-    """
-    Args:
-        lat: Laiuskraad (WGS84), nt 59.487067
-        lng: Pikkuskraad (WGS84), nt 24.866433
-        radius_meters: Otsinguraadius meetrites (vaikimisi 1500m).
-        route_num: Valikuline liinifilter (nt '8', '8A', '48', 'T6').
-        transport_type: Valikuline filter: 'bus', 'tram', 'trolley'.
-        destination: Valikuline sihtkoha filter (nt 'Väike-Õismäe').
-        limit: Maksimaalne tulemuste arv (vaikimisi 20).
-    """
-    await _ensure_store()
-    vehicles = await store.get_active_vehicles()
-    filter_type = TransportType.from_code(transport_type) if transport_type else None
-    target_route, route_req_type = _normalize_route_filter(route_num)
-    if route_req_type and not filter_type:
-        filter_type = route_req_type
-
-    lat_margin = radius_meters / 111_000.0
-    lng_margin = radius_meters / 56_000.0
-
-    nearby = []
-    for v in vehicles:
-        if filter_type and v.transport_type != filter_type:
-            continue
-        if target_route:
-            v_num = v.route_num.upper()
-            matches = (
-                v_num == target_route
-                or (v.transport_type == TransportType.TRAM and v_num == f"T{target_route}")
-                or (target_route.startswith("T") and v_num == target_route[1:] and v.transport_type == TransportType.TRAM)
-            )
-            if not matches:
-                continue
-        if destination:
-            dest_clean = destination.strip().lower()
-            if dest_clean not in v.destination.lower() and v.destination.lower() not in dest_clean:
-                continue
-        if abs(v.lat - lat) > lat_margin or abs(v.lng - lng) > lng_margin:
-            continue
-        dist = haversine_distance(lat, lng, v.lat, v.lng)
-        if dist <= radius_meters:
-            nearby.append((dist, v))
-
-    nearby.sort(key=lambda x: x[0])
-    results = []
-    for dist, v in nearby[:limit]:
-        item = v.model_dump()
-        item["distance_m"] = int(round(dist))
-        results.append(item)
-    return {
-        "lat": lat,
-        "lng": lng,
-        "radius_meters": radius_meters,
-        "route_filter": route_num,
-        "destination_filter": destination,
-        "count": len(results),
-        "vehicles": results,
+        "near_lat": ref_lat,
+        "near_lng": ref_lng,
+        "radius_meters": safe_radius,
+        "count": len(output_vehicles),
+        "vehicles": output_vehicles,
     }
 
 
@@ -812,6 +1344,77 @@ async def get_fleet_status() -> str:
     )
 
 
+@server.resource("tallinn://delays/summary")
+async def get_delays_summary() -> str:
+    """Tallinna ühistranspordi reaalajas graafikuhälvete ja suurimate hilinejate ülevaade."""
+    global _delays_cache_time, _delays_cache_text
+    now = time.monotonic()
+    if _delays_cache_text and (now - _delays_cache_time) < 30.0:
+        return _delays_cache_text
+
+    async with _delays_cache_lock:
+        now = time.monotonic()
+        if _delays_cache_text and (now - _delays_cache_time) < 30.0:
+            return _delays_cache_text
+
+        await _ensure_store()
+        hub_names = ["Viru", "Hobujaama", "Vabaduse väljak", "Balti jaam", "Estonia", "Keskuse"]
+        hub_siri_ids: List[int] = []
+        seen_ids: set[int] = set()
+        for h_name in hub_names:
+            if len(hub_siri_ids) >= 12:
+                break
+            matches = store.search_stops(h_name, limit=4)
+            for s in matches:
+                if (
+                    normalize_text(s.name) == normalize_text(h_name)
+                    and s.siri_id is not None
+                    and s.siri_id not in seen_ids
+                ):
+                    seen_ids.add(s.siri_id)
+                    hub_siri_ids.append(s.siri_id)
+                    if len(hub_siri_ids) >= 12:
+                        break
+
+        async def _safe_hub(sid: int):
+            try:
+                return await api_client.fetch_departures(sid)
+            except Exception:
+                return []
+
+        hub_results = await asyncio.gather(*(_safe_hub(sid) for sid in hub_siri_ids))
+        all_deps = [d for batch in hub_results for d in batch]
+        if not all_deps:
+            return "Reaalajas graafikuhälvete andmed puuduvad hetkel."
+
+        # Graafikus = -1 min kuni +2 min (tugevalt ettejõudnud sõiduk ei ole graafikus)
+        on_time = sum(1 for d in all_deps if -60 <= d.delay_seconds <= 120)
+        delayed_3m = [d for d in all_deps if d.delay_seconds >= 180]
+        avg_delay_sec = round(sum(d.delay_seconds for d in all_deps) / len(all_deps))
+
+        worst_by_route: Dict[str, int] = {}
+        for d in delayed_3m:
+            key = f"{d.transport_type.value} {d.route_num} ({d.destination})"
+            if key not in worst_by_route or d.delay_seconds > worst_by_route[key]:
+                worst_by_route[key] = d.delay_seconds
+
+        top_delayed = sorted(worst_by_route.items(), key=lambda x: x[1], reverse=True)[:5]
+        on_time_pct = round(100.0 * on_time / len(all_deps))
+
+        summary = (
+            f"Tallinna sõlmpeatuste reaalajas graafikuseis ({len(all_deps)} väljumist kontrollitud): "
+            f"{on_time_pct}% on graafikus (-1..+2 min hälve), keskmine hälve {calculate_delay_text(avg_delay_sec)}, "
+            f"{len(delayed_3m)} väljumist hilineb 3+ min."
+        )
+        if top_delayed:
+            worst_str = ", ".join(f"{k}: {calculate_delay_text(v)}" for k, v in top_delayed)
+            summary += f" Suurimad hilinejad: {worst_str}."
+
+        _delays_cache_text = summary
+        _delays_cache_time = time.monotonic()
+        return summary
+
+
 # ============================================================================
 # 6. MCP PROMPTS
 # ============================================================================
@@ -819,13 +1422,25 @@ async def get_fleet_status() -> str:
 
 @server.prompt("commute_assistant")
 def commute_assistant_prompt(origin: str, destination: str) -> str:
-    """Prompt teekonna planeerimiseks kahe punkti vahel Tallinnas."""
+    """Prompt teekonna planeerimiseks kahe punkti (peatuse või aadressi) vahel Tallinnas."""
     return (
         f"Kasutaja soovib sõita Tallinnas punktist '{origin}' punkti '{destination}'. "
-        "Kasuta tööriistu 'search_stops' ja 'find_direct_routes', et leida parimad ühistranspordiühendused. "
-        "Seejärel kontrolli tööriistaga 'get_departures' järgmiste busside/trammide reaalajas saabumisaegu "
-        "ning 'get_vehicle_locations', et näha sõidukite hetkeasukohta. "
-        "Kui väljastad sõiduki asukoha, lisa vastusesse alati klikitav kaardilink (kasutades sõiduki 'map_url' välja)."
+        "Kasuta esmalt tööriista 'plan_trip', mis toetab nii peatusi kui ka aadresse/huvipunkte, "
+        "otseliine ja 1 ümberistumisega ühendusi ning sisaldab reaalajas väljumisi. "
+        "Kui kasutaja küsib konkreetse järgmise bussi asukohta kaardil, kasuta 'get_departures' "
+        "ja esita vastuses alati klikitav kaardilink ('map_url') ning mitme peatuse kaugusel sõiduk on."
+    )
+
+
+@server.prompt("catch_next_bus")
+def catch_next_bus_prompt(stop_or_address: str, route_num: str = "") -> str:
+    """Prompt kontrollimiseks, millal järgmine buss/tramm tuleb ja kus see täpselt asub."""
+    route_part = f" liinil '{route_num}'" if route_num else ""
+    return (
+        f"Kasutaja küsib järgmise väljumise kohta asukohast '{stop_or_address}'{route_part}. "
+        "Kasuta tööriista 'get_departures' ja anna selge, lühike ülevaade: "
+        "millal järgmine sõiduk saabub, kas see on graafikus või hilineb, millises peatuses see hetkel on, "
+        "mitme peatuse kaugusel ning lisa klikitav Google Maps link ('map_url')."
     )
 
 
@@ -865,7 +1480,6 @@ def main() -> None:
         args.port,
     )
 
-    # Streamable HTTP rakendus koos CORS ja veebiklientide turvaseadistustega
     starlette_app = server.streamable_http_app(
         streamable_http_path="/mcp",
         host=args.host,
@@ -879,7 +1493,7 @@ def main() -> None:
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["Mcp-Session-Id", "mcp-session-id", "mcp-protocol-version", "*"],
+        expose_headers=["Mcp-Session-Id", "mcp-session-id", "mcp-protocol-version"],
     )
 
     import anyio

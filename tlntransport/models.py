@@ -10,6 +10,7 @@ class TransportType(str, Enum):
     TRAM = "tram"
     TROLLEY = "trolley"
     NIGHT_BUS = "night_bus"
+    REGIONAL_BUS = "regional_bus"
     UNKNOWN = "unknown"
 
     @classmethod
@@ -27,6 +28,11 @@ class TransportType(str, Enum):
             "tram": cls.TRAM,
             "trolley": cls.TROLLEY,
             "night_bus": cls.NIGHT_BUS,
+            "regionalbus": cls.REGIONAL_BUS,
+            "regional_bus": cls.REGIONAL_BUS,
+            "commercialbus": cls.REGIONAL_BUS,
+            "800": cls.TROLLEY,
+            "900": cls.TRAM,
         }
         return mapping.get(code_str.lower(), cls.UNKNOWN)
 
@@ -64,13 +70,16 @@ class Departure(BaseModel):
     lng: Optional[float] = Field(None, description="Peatuse pikkuskraad")
     stop_map_url: Optional[str] = Field(None, description="Google Maps link peatusele")
     vehicle_number: Optional[str] = Field(None, description="Läheneva sõiduki garaažinumber")
-    vehicle_distance_m: Optional[int] = Field(None, description="Läheneva sõiduki kaugus peatusest meetrites")
+    vehicle_distance_m: Optional[int] = Field(None, description="Läheneva sõiduki kaugus peatusest meetrites (mööda marsruuti või linnulennult)")
+    vehicle_route_distance_m: Optional[int] = Field(None, description="Kaugus peatuseni mööda peatuste ahelat meetrites")
+    vehicle_stops_away: Optional[int] = Field(None, description="Mitme peatuse kaugusel sõiduk hetkel on")
+    vehicle_current_stop: Optional[str] = Field(None, description="Peatus, mille juures sõiduk hetkel asub")
+    vehicle_next_stop: Optional[str] = Field(None, description="Järgmine peatus sõiduki marsruudil")
     vehicle_lat: Optional[float] = Field(None, description="Läheneva sõiduki hetke laiuskraad")
     vehicle_lng: Optional[float] = Field(None, description="Läheneva sõiduki hetke pikkuskraad")
     map_url: Optional[str] = Field(None, description="Google Maps link bussi/sõiduki reaalajas asukohale")
     vehicle_status: Optional[str] = Field(None, description="Sõiduki hetkestaatus: 'läheneb', 'teel', 'peatuses', 'lõpp-peatuses ootel', 'tuvastamata'")
     vehicle_match_confidence: Optional[str] = Field(None, description="Sobituse usaldusväärsus: 'high', 'medium', 'low', 'none'")
-
 
 
 class VehicleLocation(BaseModel):
@@ -85,8 +94,9 @@ class VehicleLocation(BaseModel):
     destination: str = Field(..., description="Sõiduki sihtkoht")
     trip_id: Optional[str] = Field(None, description="Reisi ID")
     distance_m: Optional[int] = Field(None, description="Kaugus otsingupunktist meetrites")
+    current_stop_name: Optional[str] = Field(None, description="Lähim peatus marsruudil, mille juures sõiduk hetkel on")
+    next_stop_name: Optional[str] = Field(None, description="Järgmine peatus marsruudil")
     map_url: str = Field("", description="Otsene kaardilink bussi asukohale (Google Maps)")
-
 
 
 class RouteDirection(BaseModel):
@@ -101,3 +111,25 @@ class Route(BaseModel):
     authority: Optional[str] = None
     operator: Optional[str] = None
     directions: List[RouteDirection] = Field(default_factory=list)
+
+
+class GeocodedAddress(BaseModel):
+    address: str = Field(..., description="Inimloetav täisaadress")
+    short_address: str = Field(..., description="Lühike aadress või objekti nimi")
+    lat: float = Field(..., description="Laiuskraad (WGS84)")
+    lng: float = Field(..., description="Pikkuskraad (WGS84)")
+    municipality: Optional[str] = Field(None, description="Omavalitsus, nt Tallinn")
+    district: Optional[str] = Field(None, description="Linnaosa või asula")
+    county: Optional[str] = Field(None, description="Maakond")
+    map_url: str = Field("", description="Google Maps link asukohale")
+
+
+class ScheduledDeparture(BaseModel):
+    route_num: str = Field(..., description="Liini number")
+    transport_type: TransportType
+    destination: str = Field(..., description="Sihtkoht (headsign)")
+    departure_time: str = Field(..., description="Väljumise kellaaeg HH:MM (üle kesköö võib olla nt 24:15)")
+    departure_seconds: int = Field(..., description="Väljumise aeg sekundites päeva algusest")
+    stop_id: str = Field(..., description="Peatuse kood, nt '19001-1'")
+    stop_name: str = Field(..., description="Peatuse nimi")
+    wheelchair_accessible: bool = Field(False, description="Madalapõhjaline / ligipääsetav")
