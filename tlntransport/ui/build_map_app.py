@@ -63,7 +63,7 @@ def _strip_leaflet_image_urls(css: str) -> str:
 
 
 def _rewrite_ext_apps_exports(js_code: str) -> str:
-    """Asendab ESM lõpu export{...} kohalike muutujatega sama <script type='module'> skoobis."""
+    """Isoleerib @modelcontextprotocol/ext-apps IIFE sisse, et minimeeritud muutujad (nt 'L') ei varjutaks globaale nagu window.L."""
     cleaned = _strip_source_maps(js_code).rstrip()
     m = re.search(r"export\s*\{([^}]+)\}\s*;?\s*$", cleaned)
     if not m:
@@ -81,14 +81,19 @@ def _rewrite_ext_apps_exports(js_code: str) -> str:
             mapping[parts[0].strip()] = parts[0].strip()
 
     needed = ["App", "applyDocumentTheme", "applyHostStyleVariables", "applyHostFonts"]
-    bindings = []
+    return_entries = []
     for sym in needed:
         if sym not in mapping:
             raise RuntimeError(f"Sümbol '{sym}' puudub ext-apps ekspordist!")
-        internal = mapping[sym]
-        if internal != sym:
-            bindings.append(f"    const {sym} = {internal};")
-    return cleaned[: m.start()] + "\n" + "\n".join(bindings) + "\n"
+        return_entries.append(f"{sym}: {mapping[sym]}")
+
+    body = cleaned[: m.start()].rstrip()
+    return (
+        "const { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } = (() => {\n"
+        f"{body}\n"
+        f"return {{ {', '.join(return_entries)} }};\n"
+        "})();\n"
+    )
 
 
 def build() -> Path:
