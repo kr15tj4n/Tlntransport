@@ -35,7 +35,6 @@
 | **ASGI Server** | `uvicorn` | `>= 0.30.0` | Tootmisserver konteineris |
 | **HTTP Klient** | `httpx` | `>= 0.28.0` | Asünkroonne HTTP klient koos ETag ja ümbersuunamistega |
 | **Valideerimine** | `pydantic` | `>= 2.10.0` | Domeenimudelid ja skeemid |
-| **Testimine** | `pytest`, `pytest-asyncio` | Dev | Ühik- ja integratsioonitestid (`tests/`) |
 | **Konteiner / Build** | Railpack | `railway.toml` | Railway natiivne Railpack mootor (`requirements.txt`) |
 
 ---
@@ -49,26 +48,21 @@
 ├── README.md                # Inimesele suunatud kiirjuhend
 ├── AGENTS.md                # See tehniline spetsifikatsioon ja agentide juhend
 ├── railway.toml             # Railway seadistusfail (Railpack builder, healthcheck /health)
-├── tlntransport/
-│   ├── __init__.py          # Paketi versiooniinfo (0.2.0)
-│   ├── models.py            # Pydantic andmemudelid (Stop, Route, Departure, VehicleLocation, GeocodedAddress, ScheduledDeparture)
-│   ├── api.py               # Asünkroonne klient: transport.tallinn.ee (ETag + SIRI cache) ja Maa-ameti In-ADS geokodeerija
-│   ├── gtfs.py              # Tallinna GTFS SQLite sõiduplaanide andmeladu (pühad, ööliinid, lõigu sõiduajad; rongid välistatud)
-│   ├── store.py             # Mälupõhine andmeladu, täpitähtedeta otsing, 0-1 ümberistumisega planeerija ja Matching V2.1
-│   ├── server.py            # MCPServer: 11 tööriista, 5 ressurssi (sh MCP App UI kaart), 2 prompti, /health ja ikoonid
-│   ├── ui/                  # Interaktiivse MCP App kaardi lähtemall ja ehitusskript
-│   │   ├── map_app.template.html
-│   │   └── build_map_app.py
-│   └── static/              # Staatilised ikoonid ja kompileeritud iseseisev MCP App kaart
-│       ├── favicon.svg
-│       ├── icon-192.png
-│       ├── icon-512.png
-│       └── map_app.html     # Single-file MCP App UI (Leaflet 1.9.4 + @modelcontextprotocol/ext-apps 2.0.4)
-└── tests/                   # pytest testikomplekt
-    ├── test_api.py
-    ├── test_gtfs.py
-    ├── test_server.py
-    └── test_store.py
+└── tlntransport/
+    ├── __init__.py          # Paketi versiooniinfo (0.2.0)
+    ├── models.py            # Pydantic andmemudelid (Stop, Route, Departure, VehicleLocation, GeocodedAddress, ScheduledDeparture)
+    ├── api.py               # Asünkroonne klient: transport.tallinn.ee (ETag + SIRI cache) ja Maa-ameti In-ADS geokodeerija
+    ├── gtfs.py              # Tallinna GTFS SQLite sõiduplaanide andmeladu (pühad, ööliinid, lõigu sõiduajad; rongid välistatud)
+    ├── store.py             # Mälupõhine andmeladu, täpitähtedeta otsing, 0-1 ümberistumisega planeerija ja Matching V2.1
+    ├── server.py            # MCPServer: 11 tööriista, 5 ressurssi (sh MCP App UI kaart), 2 prompti, /health ja ikoonid
+    ├── ui/                  # Interaktiivse MCP App kaardi lähtemall ja ehitusskript
+    │   ├── map_app.template.html
+    │   └── build_map_app.py
+    └── static/              # Staatilised ikoonid ja kompileeritud iseseisev MCP App kaart
+        ├── favicon.svg
+        ├── icon-192.png
+        ├── icon-512.png
+        └── map_app.html     # Single-file MCP App UI (Leaflet 1.9.4 + @modelcontextprotocol/ext-apps 2.0.4)
 ```
 
 ---
@@ -124,16 +118,13 @@ Kõik tööriistad on varustatud MCP annotatsioonidega (`read_only_hint=True`, `
 ## 7. Käivitamine ja Verifitseerimine
 
 ```bash
-# 1. Testid
+# 1. Serveri käivitamine (Streamable HTTP)
 cd /home/kristjan/Scripts/Tlntransport
-.venv/bin/python -m pytest -v
-
-# 2. Serveri käivitamine (Streamable HTTP)
 .venv/bin/python -m tlntransport.server
 
-# 3. Verifitseerimine CLI kaudu
+# 2. Verifitseerimine CLI kaudu
 .venv/bin/python -m tlntransport.server --help
 
-# 4. MCP App kaardifaili (static/map_app.html) uuesti ehitamine pärast malli muutmist
+# 3. MCP App kaardifaili (static/map_app.html) uuesti ehitamine pärast malli muutmist
 .venv/bin/python -m tlntransport.ui.build_map_app
 ```

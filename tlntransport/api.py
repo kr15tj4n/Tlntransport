@@ -259,7 +259,11 @@ class TallinnApiClient:
 
         resp = await client.get(GPS_FALLBACK_URL)
         resp.raise_for_status()
-        return resp.text
+        fb_text = resp.text
+        fb_stripped = fb_text.lstrip()
+        if not fb_stripped or fb_stripped.startswith("<"):
+            raise ValueError("Vigane GPS vastus varuserverist.")
+        return fb_text
 
     def parse_siri_departures_text(self, raw_text: str) -> List[Departure]:
         """Parsib SIRI CSV vastuse Departure objektideks."""

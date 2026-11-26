@@ -1263,12 +1263,20 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
       return Math.hypot(dLat, dLng);
     }
 
+    function isValidCoord(lat, lng) {
+      return Number.isFinite(lat) && Number.isFinite(lng);
+    }
+
     function transportColor(t) {
-      return COLORS[t] || COLORS.unknown;
+      return Object.hasOwn(COLORS, t) ? COLORS[t] : COLORS.unknown;
+    }
+
+    function transportLabel(t) {
+      return Object.hasOwn(TYPE_LABELS, t) ? TYPE_LABELS[t] : TYPE_LABELS.unknown;
     }
 
     function badgeClass(t) {
-      return 'badge badge-' + (COLORS[t] ? t : 'unknown');
+      return 'badge badge-' + (Object.hasOwn(COLORS, t) ? t : 'unknown');
     }
 
     function makeVehicleIcon(routeNum, transportType, bearingDeg, highlight) {
@@ -1437,7 +1445,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
       let liveCount = 0;
 
       for (const p of platforms) {
-        if (typeof p.lat !== 'number' || typeof p.lng !== 'number') continue;
+        if (!isValidCoord(p.lat, p.lng)) continue;
         currentBoundsPoints.push([p.lat, p.lng]);
         const routesHtml = (p.routes || []).slice(0, 12).map((r) => `<strong>${escapeHtml(r)}</strong>`).join(', ');
         const m = L.marker([p.lat, p.lng], { icon: makeStopIcon('focus') }).addTo(dataLayer);
@@ -1451,7 +1459,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
       trayEl.innerHTML = '';
       for (let i = 0; i < deps.length; i++) {
         const d = deps[i];
-        const hasVeh = typeof d.vehicle_lat === 'number' && typeof d.vehicle_lng === 'number';
+        const hasVeh = isValidCoord(d.vehicle_lat, d.vehicle_lng);
         const key = 'dep-' + i;
         const eta = d.remaining_minutes === 0 ? 'Nüüd' : `${escapeHtml(d.remaining_minutes ?? '?')} min`;
 
@@ -1496,7 +1504,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
           if (entry) {
             map.flyTo(entry.latlng, Math.max(map.getZoom(), 15), { duration: 0.45 });
             entry.marker.openPopup();
-          } else if (typeof d.lat === 'number' && typeof d.lng === 'number') {
+          } else if (isValidCoord(d.lat, d.lng)) {
             map.flyTo([d.lat, d.lng], 15, { duration: 0.45 });
           }
         });
@@ -1519,12 +1527,12 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
         ? `Lähimad: ${data.near_stop}`
         : 'Reaalajas sõidukid';
 
-      if (typeof data.near_lat === 'number' && typeof data.near_lng === 'number') {
+      if (isValidCoord(data.near_lat, data.near_lng)) {
         currentBoundsPoints.push([data.near_lat, data.near_lng]);
         L.marker([data.near_lat, data.near_lng], { icon: makePinIcon('#2563eb', '•') })
           .addTo(dataLayer)
           .bindPopup(`<div class="popup-head">${escapeHtml(data.near_stop || 'Otsingupunkt')}</div>`);
-        if (typeof data.radius_meters === 'number' && data.radius_meters > 0) {
+        if (Number.isFinite(data.radius_meters) && data.radius_meters > 0) {
           L.circle([data.near_lat, data.near_lng], {
             radius: data.radius_meters,
             color: '#2563eb',
@@ -1539,7 +1547,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
       trayEl.innerHTML = '';
       for (let i = 0; i < vehicles.length; i++) {
         const v = vehicles[i];
-        if (typeof v.lat !== 'number' || typeof v.lng !== 'number') continue;
+        if (!isValidCoord(v.lat, v.lng)) continue;
         currentBoundsPoints.push([v.lat, v.lng]);
         const key = 'veh-' + i;
         const m = L.marker([v.lat, v.lng], {
@@ -1549,7 +1557,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
         m.bindPopup(`
           <div class="popup-head">
             <span class="${badgeClass(v.transport_type)}">${escapeHtml(v.route_num)}</span>
-            <span>${escapeHtml(v.destination || TYPE_LABELS[v.transport_type] || 'Sõiduk')}</span>
+            <span>${escapeHtml(v.destination || transportLabel(v.transport_type))}</span>
           </div>
           ${v.current_stop_name ? `<div class="popup-row">Peatus: <strong>${escapeHtml(v.current_stop_name)}</strong>${v.next_stop_name ? ' → ' + escapeHtml(v.next_stop_name) : ''}</div>` : ''}
           <div class="popup-row">Kiirus: ${speedTxt} · Sõiduk #${escapeHtml(v.vehicle_number)}${v.low_floor ? ' · ♿' : ''}</div>
@@ -1594,7 +1602,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
       dirs.forEach((d, idx) => {
         if (selectedRouteDir !== 'all' && selectedRouteDir !== String(idx)) return;
         const pts = (d.stops || [])
-          .filter((s) => typeof s.lat === 'number' && typeof s.lng === 'number')
+          .filter((s) => isValidCoord(s.lat, s.lng))
           .map((s) => [s.lat, s.lng]);
         if (pts.length >= 2) {
           L.polyline(pts, {
@@ -1604,7 +1612,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
           }).addTo(dataLayer);
         }
         for (const s of (d.stops || [])) {
-          if (typeof s.lat !== 'number' || typeof s.lng !== 'number') continue;
+          if (!isValidCoord(s.lat, s.lng)) continue;
           currentBoundsPoints.push([s.lat, s.lng]);
           L.circleMarker([s.lat, s.lng], {
             radius: 4,
@@ -1618,7 +1626,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
           `);
         }
         for (const v of (d.active_vehicles || [])) {
-          if (typeof v.lat !== 'number' || typeof v.lng !== 'number') continue;
+          if (!isValidCoord(v.lat, v.lng)) continue;
           currentBoundsPoints.push([v.lat, v.lng]);
           const m = L.marker([v.lat, v.lng], {
             icon: makeVehicleIcon(data.route_num, data.transport_type, v.bearing_deg, Boolean(v.bunching)),
@@ -1640,7 +1648,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
       // Kuva ka suunata (ümbersõidul/depooteel) aktiivsed sõidukid, kui vaadatakse kõiki suundi
       if (selectedRouteDir === 'all') {
         for (const v of (data.unassigned_vehicles || [])) {
-          if (typeof v.lat !== 'number' || typeof v.lng !== 'number') continue;
+          if (!isValidCoord(v.lat, v.lng)) continue;
           currentBoundsPoints.push([v.lat, v.lng]);
           const m = L.marker([v.lat, v.lng], {
             icon: makeVehicleIcon(data.route_num, data.transport_type, v.bearing_deg, false),
@@ -1678,7 +1686,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
         addDirChip(String(idx), d.name || d.direction_id, d.active_vehicles_count ?? null);
       });
 
-      titleEl.textContent = `${TYPE_LABELS[data.transport_type] || 'Liin'} ${data.route_num}`;
+      titleEl.textContent = `${transportLabel(data.transport_type)} ${data.route_num}`;
       statusPillEl.className = (data.total_active_vehicles || 0) > 0 ? 'pill pill-live' : 'pill';
       statusPillEl.textContent = `${data.total_active_vehicles ?? 0} aktiivset sõidukit`;
       trayEl.classList.remove('hidden');
@@ -1693,12 +1701,13 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
 
       const orig = data.origin || {};
       const dest = data.destination || {};
-      const origPt = (typeof orig.lat === 'number' && typeof orig.lng === 'number') ? [orig.lat, orig.lng] : null;
-      const destPt = (typeof dest.lat === 'number' && typeof dest.lng === 'number') ? [dest.lat, dest.lng] : null;
+      const origPt = isValidCoord(orig.lat, orig.lng) ? [orig.lat, orig.lng] : null;
+      const destPt = isValidCoord(dest.lat, dest.lng) ? [dest.lat, dest.lng] : null;
 
+      let pinAMarker = null;
       if (origPt) {
         currentBoundsPoints.push(origPt);
-        L.marker(origPt, { icon: makePinIcon('#16a34a', 'A'), zIndexOffset: 300 })
+        pinAMarker = L.marker(origPt, { icon: makePinIcon('#16a34a', 'A'), zIndexOffset: 300 })
           .addTo(dataLayer)
           .bindPopup(`<div class="popup-head">Algus</div><div class="popup-row">${escapeHtml(orig.label || orig.query)}</div>`);
       }
@@ -1712,10 +1721,11 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
       if (opt) {
         const legs = opt.legs || [];
         let prevEndPt = origPt;
-        let prevLegAlightPopup = null;
 
         legs.forEach((leg, legIdx) => {
-          const pts = Array.isArray(leg.path) && leg.path.length >= 2 ? leg.path : [];
+          const pts = Array.isArray(leg.path)
+            ? leg.path.filter((p) => Array.isArray(p) && isValidCoord(p[0], p[1]))
+            : [];
           const col = transportColor(leg.transport_type);
 
           if (pts.length >= 2) {
@@ -1743,7 +1753,6 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
               ? `<div class="popup-row">Ümberistumise ooteaeg: <strong>${escapeHtml(opt.transfer_wait_minutes)} min</strong></div>`
               : '';
 
-            // Kui algus/ümberistumine kattub sama punktiga, ühendame ümberistumise info ühte markerisse
             const boardHtml = `
               <div class="popup-head">
                 <span class="${badgeClass(leg.transport_type)}">${escapeHtml(leg.route_num)}</span>
@@ -1755,11 +1764,8 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
               ${depStr ? `<div class="popup-row">${depStr}</div>` : ''}
             `;
 
-            if (legIdx === 0 && origPt && approxMeters(origPt, pts[0]) <= 15) {
-              // Pin A on juba samas punktis — lisame detailse pealemineku markerile väikese nihkega või uue markerina
-              L.marker(pts[0], { icon: makeStopIcon('origin'), zIndexOffset: 250 })
-                .addTo(dataLayer)
-                .bindPopup(boardHtml);
+            if (legIdx === 0 && pinAMarker && origPt && approxMeters(origPt, pts[0]) <= 15) {
+              pinAMarker.bindPopup(boardHtml);
             } else {
               L.marker(pts[0], { icon: makeStopIcon(legIdx === 0 ? 'origin' : 'transfer'), zIndexOffset: 260 })
                 .addTo(dataLayer)
@@ -1835,7 +1841,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
         stops = data.nearby_stops || [];
       }
 
-      if (typeof centerLat === 'number' && typeof centerLng === 'number') {
+      if (isValidCoord(centerLat, centerLng)) {
         currentBoundsPoints.push([centerLat, centerLng]);
         L.marker([centerLat, centerLng], { icon: makePinIcon('#dc2626', '★') })
           .addTo(dataLayer)
@@ -1853,7 +1859,7 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
 
       trayEl.innerHTML = '';
       for (const s of stops) {
-        if (typeof s.lat !== 'number' || typeof s.lng !== 'number') continue;
+        if (!isValidCoord(s.lat, s.lng)) continue;
         currentBoundsPoints.push([s.lat, s.lng]);
         const routesHtml = (s.routes || []).slice(0, 12).map((r) => `<strong>${escapeHtml(r)}</strong>`).join(', ');
         const distPopup = s.distance_m != null ? `Kaugus: <strong>${escapeHtml(s.distance_m)} m</strong>` : '';
@@ -1950,8 +1956,10 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
         }
         console.warn('Värskendus ebaõnnestus:', err);
       } finally {
-        isRefreshing = false;
-        btnRefresh.disabled = false;
+        if (myEpoch === viewEpoch) {
+          isRefreshing = false;
+          btnRefresh.disabled = false;
+        }
       }
     }
 
@@ -2009,6 +2017,8 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
     app.ontoolinput = ({ arguments: args }) => {
       viewEpoch++;
       stopAutoRefresh();
+      isRefreshing = false;
+      btnRefresh.disabled = false;
       lastToolInput = args || {};
       selectedTripIdx = 0;
       selectedRouteDir = 'all';
@@ -2018,6 +2028,9 @@ return { App: qB, applyDocumentTheme: cO, applyHostStyleVariables: tO, applyHost
 
     app.ontoolresult = (result) => {
       viewEpoch++;
+      stopAutoRefresh();
+      isRefreshing = false;
+      btnRefresh.disabled = false;
       selectedTripIdx = 0;
       selectedRouteDir = 'all';
       hasInitialFit = false;

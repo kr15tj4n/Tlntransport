@@ -77,6 +77,7 @@ class Departure(BaseModel):
     vehicle_next_stop: Optional[str] = Field(None, description="Järgmine peatus sõiduki marsruudil")
     vehicle_lat: Optional[float] = Field(None, description="Läheneva sõiduki hetke laiuskraad")
     vehicle_lng: Optional[float] = Field(None, description="Läheneva sõiduki hetke pikkuskraad")
+    vehicle_bearing_deg: Optional[int] = Field(None, description="Läheneva sõiduki sõidusuund kraadides (0-360)")
     map_url: Optional[str] = Field(None, description="Google Maps link bussi/sõiduki reaalajas asukohale")
     vehicle_status: Optional[str] = Field(None, description="Sõiduki hetkestaatus: 'läheneb', 'teel', 'peatuses', 'lõpp-peatuses ootel', 'tuvastamata'")
     vehicle_match_confidence: Optional[str] = Field(None, description="Sobituse usaldusväärsus: 'high', 'medium', 'low', 'none'")

@@ -105,7 +105,7 @@ def parse_target_date(date_str: Optional[str]) -> Tuple[date, bool]:
 
 
 def _open_readonly_sqlite(db_path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    return sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
 
 
 class GtfsScheduleStore:
@@ -587,11 +587,12 @@ class GtfsScheduleStore:
                 and (to_seconds is None or d.departure_seconds <= to_seconds)
             ]
 
+            day_pool = combined if (not all_day and carryover) else all_day
             return {
                 "date": target_date.isoformat(),
-                "total_day_departures": len(all_day),
-                "first_departure": all_day[0].model_dump() if all_day else None,
-                "last_departure": all_day[-1].model_dump() if all_day else None,
+                "total_day_departures": len(day_pool),
+                "first_departure": day_pool[0].model_dump() if day_pool else None,
+                "last_departure": day_pool[-1].model_dump() if day_pool else None,
                 "departures": [d.model_dump() for d in windowed[:limit]],
             }
         finally:

@@ -11,7 +11,7 @@ Tallinna ja Harjumaa ühistranspordi **Model Context Protocol (MCP)** server, mi
 - **0–1 ümberistumisega teekonnaplaneerija**: arvestab jalutuskäiku naaberplatvormide vahel, GTFS sõiduaegu ja reaalajas SIRI väljumisi.
 - **Täielikud GTFS sõiduplaanid**: tuleviku väljumised mis tahes kuupäevaks (sh riigipühad, nädalavahetused ja ööliinid) koos päeva esimese ja viimase väljumisega.
 - **Intelligentne sõidukite sidumine (Matching V2.1)**: seob reaalajas väljumisega läheneva sõiduki GPS-i, arvutades selle Google Mapsi kaardilingi, kauguse peatustes, hetkepeatuse ja järgmise peatuse.
-- **Interaktiivne kaart otse vestlusaknas (MCP App UI)**: kuvab väljumised, lähenevad sõidukid, liinimarsruudid, planeeritud teekonnad ja lähimad peatused reaalajas uueneval kaardil otse AI kliendi vestluses ilma eraldi brauserisakki avamata (toetab heledat ja tumedat teemat ning 10-sekundilist automaatvärskendust).
+- **Interaktiivne kaart otse vestlusaknas (MCP App UI)**: kuvab väljumised, lähenevad sõidukid, liinimarsruudid, planeeritud teekonnad ja lähimad peatused Maa-ameti reaalajas uueneval aluskaardil (koos **Foto/Kaart** ortofotolüliti, heleda/tumeda teema ja 10-sekundilise automaatvärskendusega) otse AI kliendi vestluses ilma eraldi brauserisakki avamata.
 
 ---
 
@@ -88,7 +88,7 @@ Pärib Tallinna ametlikust GTFS sõiduplaanist väljumised kindlaks kuupäevaks 
 ### 7. `list_routes`
 Tagastab kõigi Tallinna ühistranspordiliinide nimekirja koos transpordiliigi, vedaja ja mõlema suuna nimetustega.
 
-- **Parameetrid**: `transport_type: str | None = None` (`"bus"`, `"tram"`, `"trolley"`)
+- **Parameetrid**: `transport_type: str | None = None` (`"bus"`, `"tram"`, `"trolley"`, `"night_bus"`, `"regional_bus"`)
 - **Näide**: *„Näita kõiki Tallinna trammiliine“*
   ```json
   { "transport_type": "tram" }

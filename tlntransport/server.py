@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import math
 import os
 import re
 import time
@@ -29,6 +30,7 @@ from tlntransport.models import Stop, TransportType
 from tlntransport.store import (
     TransportStore,
     _route_sort_key,
+    extract_direction_terminus,
     haversine_distance,
     normalize_text,
 )
@@ -116,7 +118,7 @@ api_client = TallinnApiClient()
 store = TransportStore(api_client=api_client)
 gtfs_store = GtfsScheduleStore(api_client=api_client)
 
-_gtfs_last_bg_attempt: float = 0.0
+_gtfs_last_bg_attempt: Optional[float] = None
 _delays_cache_time: float = 0.0
 _delays_cache_text: str = ""
 _delays_cache_lock = asyncio.Lock()
@@ -147,7 +149,9 @@ async def health_check(request: Request) -> JSONResponse:
     """Tervisekontrolli otspunkt pilveteenuse (Railway) monitooringu tarbeks."""
     now = time.monotonic()
     needs_store = not store._initialized
-    needs_gtfs = (not gtfs_store.is_ready) and ((now - _gtfs_last_bg_attempt) > 60.0)
+    needs_gtfs = (not gtfs_store.is_ready) and (
+        _gtfs_last_bg_attempt is None or (now - _gtfs_last_bg_attempt) > 60.0
+    )
     if (needs_store or needs_gtfs) and (store._init_task is None or store._init_task.done()):
         store._init_task = asyncio.create_task(_safe_background_init())
 
@@ -248,6 +252,13 @@ def _normalize_route_filter(
     return raw, req_type
 
 
+_BUS_FAMILY = frozenset({TransportType.BUS, TransportType.NIGHT_BUS, TransportType.REGIONAL_BUS})
+
+
+def _is_valid_wgs84(lat: float, lng: float) -> bool:
+    return math.isfinite(lat) and math.isfinite(lng) and -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0
+
+
 def _route_matches_filter(
     route_num: str,
     transport_type: TransportType,
@@ -256,8 +267,11 @@ def _route_matches_filter(
 ) -> bool:
     if not target_filter:
         return True
-    if filter_req_type and transport_type != filter_req_type:
-        return False
+    if filter_req_type:
+        if filter_req_type in _BUS_FAMILY and transport_type in _BUS_FAMILY:
+            pass
+        elif transport_type != filter_req_type:
+            return False
     r_num = route_num.upper()
     return (
         r_num == target_filter
@@ -271,18 +285,12 @@ def _route_matches_filter(
 
 
 def _departure_matches_direction(dep_destination: str, direction_name: str) -> bool:
-    """Kontrollib, kas SIRI väljumise sihtkoht sobib etapi liinisuunaga."""
+    """Kontrollib, kas SIRI väljumise sihtkoht sobib etapi lõpp-peatusega (ei võrdle vastassuuna alguspeatusega)."""
     d_dest = normalize_text(dep_destination)
-    d_dir = normalize_text(direction_name)
-    if not d_dest or not d_dir:
+    end_norm = extract_direction_terminus(direction_name)
+    if not d_dest or not end_norm:
         return True
-    # Suunanimi on kujul "Algus - Vahepunkt - Lõpp"; lõpp-peatus on viimane osa
-    parts = [p.strip() for p in direction_name.split("-") if p.strip()]
-    if parts:
-        end_norm = normalize_text(parts[-1])
-        if end_norm and (d_dest in end_norm or end_norm in d_dest):
-            return True
-    return d_dest in d_dir
+    return d_dest in end_norm or end_norm in d_dest
 
 
 async def _resolve_location_to_stops(
@@ -484,6 +492,9 @@ async def get_nearby_stops(
         radius_meters: Otsinguraadius meetrites (vaikimisi 500m).
         limit: Maksimaalne peatuste arv (vaikimisi 10).
     """
+    if not _is_valid_wgs84(lat, lng):
+        return {"error": "Vigased WGS84 koordinaadid (lat/lng).", "count": 0, "stops": []}
+
     await _ensure_store()
     safe_radius = _clamp_radius(radius_meters)
     safe_limit = _clamp_limit(limit, max_val=100)
@@ -1089,13 +1100,15 @@ async def plan_trip(
             "options": [],
         }
 
-    # Võtame reaalaja hindamiseks suurema hulga kandidaate, et ööliinid ei tõrjuks aktiivseid päevaseid liine välja
-    candidate_pool_size = max(safe_limit * 3, 12) if include_realtime else safe_limit
-    candidates = store.plan_trip_candidates(
-        from_stops=from_stops,
-        to_stops=to_stops,
-        max_transfers=safe_transfers,
-        limit=candidate_pool_size,
+    # Võtame reaalaja hindamiseks piiratud hulga kandidaate taustalõimes, et ööliinid ei tõrjuks päevaseid liine välja
+    candidate_pool_size = min(max(safe_limit * 3, 12), 24) if include_realtime else safe_limit
+    candidates = await asyncio.to_thread(
+        store.plan_trip_candidates,
+        from_stops,
+        to_stops,
+        safe_transfers,
+        280,
+        candidate_pool_size,
     )
 
     if not candidates:
@@ -1289,6 +1302,10 @@ async def get_vehicle_locations(
 
     ref_lat = near_lat
     ref_lng = near_lng
+    if (ref_lat is not None or ref_lng is not None) and (
+        ref_lat is None or ref_lng is None or not _is_valid_wgs84(ref_lat, ref_lng)
+    ):
+        return {"error": "Vigased WGS84 koordinaadid (near_lat/near_lng).", "count": 0, "vehicles": []}
     matched_stop_name = None
     if near_stop is not None:
         near_clean = near_stop.strip()
@@ -1441,12 +1458,14 @@ async def get_stops_summary() -> str:
 async def get_routes_summary() -> str:
     """Tallinna liinide koondinfo ja statistika."""
     await _ensure_store()
-    buses = sum(1 for r in store.routes_list if r.transport_type == TransportType.BUS)
+    buses = sum(1 for r in store.routes_list if r.transport_type in (TransportType.BUS, TransportType.NIGHT_BUS))
     trams = sum(1 for r in store.routes_list if r.transport_type == TransportType.TRAM)
     trolleys = sum(1 for r in store.routes_list if r.transport_type == TransportType.TROLLEY)
+    regional = sum(1 for r in store.routes_list if r.transport_type == TransportType.REGIONAL_BUS)
+    extra = f" ja {regional} maakonnaliini" if regional else ""
     return (
         f"Kokku {len(store.routes_list)} liini: "
-        f"{buses} bussiliini, {trams} trammiliini ja {trolleys} trolliliini."
+        f"{buses} bussiliini, {trams} trammiliini, {trolleys} trolliliini{extra}."
     )
 
 
@@ -1458,9 +1477,11 @@ async def get_fleet_status() -> str:
     buses = sum(1 for v in vehicles if v.transport_type in (TransportType.BUS, TransportType.NIGHT_BUS))
     trams = sum(1 for v in vehicles if v.transport_type == TransportType.TRAM)
     trolleys = sum(1 for v in vehicles if v.transport_type == TransportType.TROLLEY)
+    regional = sum(1 for v in vehicles if v.transport_type == TransportType.REGIONAL_BUS)
+    extra = f" ja {regional} maakonnaliini bussi" if regional else ""
     return (
         f"Tallinna tänavatel liigub hetkel reaalajas {len(vehicles)} sõidukit: "
-        f"{buses} bussi, {trams} trammi ja {trolleys} trolli."
+        f"{buses} bussi, {trams} trammi, {trolleys} trolli{extra}."
     )
 
 

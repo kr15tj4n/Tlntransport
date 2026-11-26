@@ -52,6 +52,14 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def extract_direction_terminus(direction_name: str) -> str:
+    """Eraldab suunanimest ('Algus - Vahepunkt - Lõpp') lõpp-peatuse, lõhkumata sidekriipsuga nimesid (nt 'Väike-Õismäe')."""
+    if not direction_name:
+        return ""
+    parts = [p.strip() for p in re.split(r"\s+[–—-]\s+", direction_name) if p.strip()]
+    return normalize_text(parts[-1]) if parts else normalize_text(direction_name)
+
+
 def haversine_distance(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     """Arvutab kahe WGS84 koordinaadi vahelise kauguse meetrites (Haversine valem)."""
     phi1 = math.radians(lat1)
@@ -635,14 +643,17 @@ class TransportStore:
         for dir_i, direction in enumerate(route.directions):
             if not direction.stops:
                 continue
-            d_name = normalize_text(direction.name)
+            term_name = extract_direction_terminus(direction.name)
             last_stop = self.stops_by_id.get(direction.stops[-1])
             last_name = normalize_text(last_stop.name) if last_stop else ""
 
-            dest_matches = False
-            if v_dest:
-                if v_dest in d_name or (last_name and (v_dest in last_name or last_name in v_dest)):
-                    dest_matches = True
+            dest_matches = bool(
+                v_dest
+                and (
+                    (last_name and (v_dest in last_name or last_name in v_dest))
+                    or (term_name and (v_dest in term_name or term_name in v_dest))
+                )
+            )
 
             min_d = float("inf")
             min_i = -1
@@ -1085,7 +1096,9 @@ class TransportStore:
             return None, "tuvastamata", "none", None, empty_extra
 
         norm_r_num = dep_r_num.upper()
-        is_dep_tram = dep_t_type == TransportType.TRAM or norm_r_num.startswith("T")
+        is_dep_tram = dep_t_type == TransportType.TRAM or (
+            norm_r_num.startswith("T") and norm_r_num[1:].isdigit()
+        )
 
         if is_dep_tram:
             route = self.get_route(norm_r_num, TransportType.TRAM) or self.get_route(norm_r_num)
@@ -1100,16 +1113,17 @@ class TransportStore:
         if route and dep_s_id:
             for direction in route.directions:
                 if dep_s_id in direction.stops:
-                    d_name_clean = normalize_text(direction.name)
+                    term_name = extract_direction_terminus(direction.name)
                     last_stop = self.stops_by_id.get(direction.stops[-1])
                     last_name = normalize_text(last_stop.name) if last_stop else ""
 
-                    is_dest_match = False
-                    if dep_dest:
-                        if dep_dest in d_name_clean:
-                            is_dest_match = True
-                        elif last_name and (dep_dest in last_name or last_name in dep_dest):
-                            is_dest_match = True
+                    is_dest_match = bool(
+                        dep_dest
+                        and (
+                            (last_name and (dep_dest in last_name or last_name in dep_dest))
+                            or (term_name and (dep_dest in term_name or term_name in dep_dest))
+                        )
+                    )
 
                     if is_dest_match:
                         matched_direction = direction
