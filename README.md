@@ -10,13 +10,13 @@ Tallinna ja Harjumaa ühistranspordi **Model Context Protocol (MCP)** server, mi
 - **Aadresside ja huvipunktide tugi (Maa-ameti In-ADS)**: teisendab Eesti aadressid ja huvipunktid koordinaatideks ja lähimateks peatusteks.
 - **0–1 ümberistumisega teekonnaplaneerija**: arvestab jalutuskäiku naaberplatvormide vahel, GTFS sõiduaegu ja reaalajas SIRI väljumisi.
 - **Täielikud GTFS sõiduplaanid**: tuleviku väljumised mis tahes kuupäevaks (sh riigipühad, nädalavahetused ja ööliinid) koos päeva esimese ja viimase väljumisega.
-- **Intelligentne sõidukite sidumine (Matching V2.1)**: seob reaalajas väljumisega läheneva sõiduki GPS-i, arvutades kaardilingi (`map_url`), peatuste kauguse (`vehicle_stops_away`), hetkepeatuse (`vehicle_current_stop`) ja järgmise peatuse (`vehicle_next_stop`).
+- **Intelligentne sõidukite sidumine (Matching V2.1)**: seob reaalajas väljumisega läheneva sõiduki GPS-i, arvutades selle Google Mapsi kaardilingi, kauguse peatustes, hetkepeatuse ja järgmise peatuse.
 
 ---
 
 ## MCP tööriistad ja näited
 
-Kõik 11 tööriista on rangelt ainult lugemiseks (`read-only`) ja idempotentuvad.
+Kõik 11 tööriista on rangelt ainult lugemiseks (`read-only`).
 
 ### 1. `search_stops`
 Otsib Tallinna ja Harjumaa ühistranspordipeatusi nime, tänava, linnaosa, linna, koodi või SIRI ID järgi (täpitähtedest sõltumatult).
@@ -33,9 +33,9 @@ Otsib Tallinna ja Harjumaa ühistranspordipeatusi nime, tänava, linnaosa, linna
 Tagastab ühe konkreetse peatuse täieliku info: koordinaadid, Google Maps lingi, tänava, linnaosa, `siri_id`, naaberplatvormid ja kõik läbivad liinid.
 
 - **Parameetrid**: `stop_id_or_siri_id: str`
-- **Näide**: *„Millised liinid peatuvad SIRI ID 1579 peatuses?“*
+- **Näide**: *„Millised liinid peatuvad Oblika tee peatuses?“*
   ```json
-  { "stop_id_or_siri_id": "1579" }
+  { "stop_id_or_siri_id": "Oblika tee" }
   ```
 
 ---
@@ -129,7 +129,7 @@ Planeerib teekonna kahe punkti vahel (0 või 1 ümberistumisega). Lähte- ja sih
 ---
 
 ### 11. `get_vehicle_locations`
-Pärib kogu Tallinna laevastiku reaalajas GPS asukohad koos kiiruse, liikumissuuna, hetkepeatuse (`current_stop_name`), järgmise peatuse (`next_stop_name`) ja Google Maps lingiga (`map_url`). Toetab filtreerimist liini, transpordiliigi, sihtkoha, garaažinumbri ning peatuse või koordinaatide ja raadiuse järgi.
+Pärib kõigi hetkel liinidel sõitvate Tallinna ühistranspordisõidukite reaalajas GPS asukohad koos kiiruse, liikumissuuna, hetkepeatuse (`current_stop_name`), järgmise peatuse (`next_stop_name`) ja Google Maps lingiga (`map_url`). Toetab filtreerimist liini, transpordiliigi, sihtkoha, garaažinumbri ning peatuse või koordinaatide ja raadiuse järgi.
 
 - **Parameetrid**: `route_num`, `transport_type`, `destination`, `vehicle_number`, `near_stop`, `near_lat`, `near_lng`, `radius_meters`, `limit = 100`
 - **Näide 1**: *„Kus asuvad hetkel trammid 1,5 km raadiuses Viru väljakust?“*
