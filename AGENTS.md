@@ -115,7 +115,7 @@ Kõik tööriistad on varustatud MCP annotatsioonidega (`read_only_hint=True`, `
 | `get_vehicle_locations` | `route_num`, `transport_type`, `destination`, `vehicle_number`, `near_stop`, `near_lat`, `near_lng`, `radius_meters`, `limit = 100` | Reaalajas sõidukite GPS koos `map_url`, `current_stop_name`, `next_stop_name` ja valikulise raadiusfiltri (`radius_meters`) toega |
 
 ### MCP Ressursid, MCP App UI ja Promptid
-- **MCP App UI ressurss**: `ui://tlntransport/map.html` (`text/html;profile=mcp-app`, iseseisev single-file HTML Leaflet 1.9.4 + `@modelcontextprotocol/ext-apps` 2.0.4 paketiga, CSP lubab ainult OpenStreetMap/CartoDB kaardipaane). Seotud inline-kaardina tööriistadega `get_departures`, `get_vehicle_locations`, `get_route_details`, `plan_trip`, `get_nearby_stops` ja `geocode_address` (`_meta.ui.resourceUri` + `structured_output=True`). Eraldi `/map` veebivaadet ei ole.
+- **MCP App UI ressurss**: `ui://tlntransport/map.html` (`text/html;profile=mcp-app`, iseseisev single-file HTML Leaflet 1.9.4 + `@modelcontextprotocol/ext-apps` 2.0.4 paketiga, Maa-ameti tasuta `tiles.maaamet.ee` aluskaart ja ortofoto/hübriid, CSP lubab ainult `https://tiles.maaamet.ee`). Seotud inline-kaardina tööriistadega `get_departures`, `get_vehicle_locations`, `get_route_details`, `plan_trip`, `get_nearby_stops` ja `geocode_address` (`_meta.ui.resourceUri` + `structured_output=True`). Eraldi `/map` veebivaadet ei ole.
 - **Andmeressursid**: `tallinn://stops/summary`, `tallinn://routes/summary`, `tallinn://fleet/status`, `tallinn://delays/summary` (reaalajas sõlmpeatuste graafikuseis ja suurimad hilinejad, 30s vahemäluga).
 - **Promptid**: `commute_assistant(origin, destination)`, `catch_next_bus(stop_or_address, route_num)`.
 

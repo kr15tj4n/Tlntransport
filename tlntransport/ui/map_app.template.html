@@ -148,6 +148,9 @@
       height: 100%;
       background: var(--color-background-secondary, var(--tln-bg-secondary));
     }
+    [data-theme="dark"] .map-dark-tiles .leaflet-tile-pane {
+      filter: invert(0.92) hue-rotate(180deg) brightness(0.92) contrast(0.92);
+    }
     .map-overlay-msg {
       position: absolute;
       inset: 0;
@@ -298,6 +301,7 @@
         <span id="statusPill" class="pill">Laen kaarti…</span>
       </div>
       <div class="controls">
+        <button id="btnLayer" class="btn" title="Lülita kaardi ja ortofoto vahel">Foto</button>
         <button id="btnAuto" class="btn" title="Automaatne värskendus iga 10 sekundi järel" style="display:none;">
           <span id="autoDot" class="dot-live"></span> 10s
         </button>
@@ -348,6 +352,7 @@
     const mapWrapEl = document.getElementById('mapWrap');
     const titleEl = document.getElementById('titleText');
     const statusPillEl = document.getElementById('statusPill');
+    const btnLayer = document.getElementById('btnLayer');
     const btnAuto = document.getElementById('btnAuto');
     const autoDot = document.getElementById('autoDot');
     const btnRefresh = document.getElementById('btnRefresh');
@@ -357,6 +362,7 @@
     const trayEl = document.getElementById('tray');
 
     let currentTheme = null;
+    let mapStyle = 'map'; // 'map' | 'ortho'
     let lastPayload = null;
     let lastToolInput = null;
     let selectedTripIdx = 0;
@@ -377,7 +383,7 @@
     map.attributionControl.setPrefix('Leaflet');
 
     const dataLayer = L.layerGroup().addTo(map);
-    let tileLayer = null;
+    const tileLayerGroup = L.layerGroup().addTo(map);
 
     // Single delegated click handler for validated external map links inside popups
     map.getContainer().addEventListener('click', (e) => {
@@ -394,32 +400,49 @@
       ro.observe(mapWrapEl);
     }
 
-    function createTileLayer(theme) {
-      const url = theme === 'dark'
-        ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-        : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-      const tl = L.tileLayer(url, {
-        maxZoom: 19,
-        subdomains: 'abcd',
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-      });
-      tl.on('tileerror', () => {
-        if (!tl._fellBackToOsm) {
-          tl._fellBackToOsm = true;
-          tl.setUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
-        }
-      });
-      return tl;
+    function applyBaseLayers() {
+      tileLayerGroup.clearLayers();
+      const mapEl = document.getElementById('map');
+      if (mapStyle === 'ortho') {
+        mapEl.classList.remove('map-dark-tiles');
+        L.tileLayer('https://tiles.maaamet.ee/tm/tms/1.0.0/foto@GMC/{z}/{x}/{y}.jpg', {
+          tms: true,
+          maxNativeZoom: 18,
+          maxZoom: 19,
+          attribution: '&copy; Maa-amet',
+        }).addTo(tileLayerGroup);
+        L.tileLayer('https://tiles.maaamet.ee/tm/tms/1.0.0/hybriid@GMC/{z}/{x}/{y}.png', {
+          tms: true,
+          maxNativeZoom: 18,
+          maxZoom: 19,
+          attribution: '&copy; Maa-amet',
+        }).addTo(tileLayerGroup);
+        btnLayer.textContent = 'Kaart';
+      } else {
+        const layerName = currentTheme === 'dark' ? 'hallkaart@GMC' : 'kaart@GMC';
+        mapEl.classList.toggle('map-dark-tiles', currentTheme === 'dark');
+        L.tileLayer(`https://tiles.maaamet.ee/tm/tms/1.0.0/${layerName}/{z}/{x}/{y}.png`, {
+          tms: true,
+          maxNativeZoom: 18,
+          maxZoom: 19,
+          attribution: '&copy; Maa-amet',
+        }).addTo(tileLayerGroup);
+        btnLayer.textContent = 'Foto';
+      }
     }
 
     function setMapTheme(theme) {
       const next = theme === 'dark' ? 'dark' : 'light';
-      if (tileLayer && next === currentTheme) return;
+      if (tileLayerGroup.getLayers().length > 0 && next === currentTheme) return;
       currentTheme = next;
       document.documentElement.setAttribute('data-theme', next);
-      if (tileLayer) map.removeLayer(tileLayer);
-      tileLayer = createTileLayer(next).addTo(map);
+      applyBaseLayers();
     }
+
+    btnLayer.addEventListener('click', () => {
+      mapStyle = mapStyle === 'map' ? 'ortho' : 'map';
+      applyBaseLayers();
+    });
 
     function escapeHtml(val) {
       return String(val ?? '')

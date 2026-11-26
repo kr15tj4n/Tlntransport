@@ -68,8 +68,7 @@ MAP_RESOURCE_META = {
         "prefersBorder": False,
         "csp": {
             "resourceDomains": [
-                "https://tile.openstreetmap.org",
-                "https://*.basemaps.cartocdn.com",
+                "https://tiles.maaamet.ee",
             ],
         },
     }

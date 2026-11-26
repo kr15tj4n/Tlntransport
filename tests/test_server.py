@@ -294,7 +294,7 @@ async def test_mcp_app_map_resource_and_tool_metadata(patched_server, monkeypatc
     assert map_res[0].mime_type == "text/html;profile=mcp-app"
     assert map_res[0].meta == patched_server.MAP_RESOURCE_META
     csp_domains = map_res[0].meta["ui"]["csp"]["resourceDomains"]
-    assert "https://tile.openstreetmap.org" in csp_domains
+    assert "https://tiles.maaamet.ee" in csp_domains
 
     # 2) Loe ressurss ja veendu: read_resource meta, <1 MiB, puuduvad välised skriptid/sourceMapid
     read_items = list(await patched_server.server.read_resource(patched_server.MAP_APP_URI))
