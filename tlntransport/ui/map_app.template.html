@@ -1,0 +1,1263 @@
+<!doctype html>
+<html lang="et">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tallinna Ühistransport — Reaalajas kaart</title>
+  <style>
+/* __LEAFLET_CSS__ */
+  </style>
+  <style>
+    :root {
+      --tln-bg-primary: #ffffff;
+      --tln-bg-secondary: #f8fafc;
+      --tln-bg-tertiary: #e2e8f0;
+      --tln-text-primary: #111827;
+      --tln-text-secondary: #475569;
+      --tln-border-primary: #e5e7eb;
+    }
+    :root[data-theme="dark"] {
+      --tln-bg-primary: #0f172a;
+      --tln-bg-secondary: #1e293b;
+      --tln-bg-tertiary: #334155;
+      --tln-text-primary: #f1f5f9;
+      --tln-text-secondary: #94a3b8;
+      --tln-border-primary: #334155;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      background: var(--color-background-primary, var(--tln-bg-primary));
+      color: var(--color-text-primary, var(--tln-text-primary));
+      font-family: var(--font-sans, system-ui, -apple-system, Segoe UI, Roboto, sans-serif);
+      font-size: 13px;
+      line-height: 1.4;
+      overflow: hidden;
+    }
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 480px;
+      border: 1px solid var(--color-border-primary, var(--tln-border-primary));
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--color-background-primary, var(--tln-bg-primary));
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--color-background-secondary, var(--tln-bg-secondary));
+      border-bottom: 1px solid var(--color-border-primary, var(--tln-border-primary));
+      min-height: 42px;
+      flex-shrink: 0;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .title {
+      font-weight: 600;
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--color-background-tertiary, var(--tln-bg-tertiary));
+      color: var(--color-text-secondary, var(--tln-text-secondary));
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .pill-live {
+      background: rgba(22, 163, 74, 0.14);
+      color: #15803d;
+    }
+    [data-theme="dark"] .pill-live { color: #4ade80; }
+    .dot-live {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #16a34a;
+      display: inline-block;
+    }
+    .dot-live.pulsing {
+      animation: pulse 1.6s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--color-border-primary, var(--tln-border-primary));
+      background: var(--color-background-primary, var(--tln-bg-primary));
+      color: var(--color-text-primary, var(--tln-text-primary));
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover:not(:disabled) {
+      background: var(--color-background-tertiary, var(--tln-bg-tertiary));
+    }
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .btn-active {
+      border-color: #16a34a;
+      background: rgba(22, 163, 74, 0.12);
+      color: #15803d;
+    }
+    [data-theme="dark"] .btn-active { color: #4ade80; }
+    .map-wrap {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 200px;
+      width: 100%;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+      background: var(--color-background-secondary, var(--tln-bg-secondary));
+    }
+    .map-overlay-msg {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.08);
+      backdrop-filter: blur(2px);
+      z-index: 600;
+      pointer-events: none;
+    }
+    .map-overlay-msg.hidden { display: none; }
+    .map-overlay-card {
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--color-background-primary, var(--tln-bg-primary));
+      color: var(--color-text-primary, var(--tln-text-primary));
+      border: 1px solid var(--color-border-primary, var(--tln-border-primary));
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+    }
+    .tray {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      background: var(--color-background-secondary, var(--tln-bg-secondary));
+      border-top: 1px solid var(--color-border-primary, var(--tln-border-primary));
+      overflow-x: auto;
+      white-space: nowrap;
+      flex-shrink: 0;
+      min-height: 54px;
+      scrollbar-width: thin;
+    }
+    .tray.hidden { display: none; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      border-radius: 9px;
+      border: 1px solid var(--color-border-primary, var(--tln-border-primary));
+      background: var(--color-background-primary, var(--tln-bg-primary));
+      color: var(--color-text-primary, var(--tln-text-primary));
+      font-family: inherit;
+      font-size: 11.5px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: border-color 0.15s ease, transform 0.1s ease;
+    }
+    .chip:hover {
+      border-color: #2563eb;
+      transform: translateY(-1px);
+    }
+    .chip.selected {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 1px #2563eb;
+    }
+    .chip-meta {
+      color: var(--color-text-secondary, var(--tln-text-secondary));
+      font-size: 11px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 6px;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 11px;
+      letter-spacing: -0.01em;
+    }
+    .badge-bus { background: #1d4ed8; }
+    .badge-tram { background: #dc2626; }
+    .badge-trolley { background: #15803d; }
+    .badge-night_bus { background: #6d28d9; }
+    .badge-regional_bus { background: #d97706; }
+    .badge-unknown { background: #475569; }
+    .delay-late { color: #dc2626; font-weight: 600; }
+    .delay-ok { color: #16a34a; font-weight: 600; }
+    [data-theme="dark"] .delay-late { color: #f87171; }
+    [data-theme="dark"] .delay-ok { color: #4ade80; }
+
+    .tln-div-icon { background: transparent; border: none; }
+    .leaflet-popup-content-wrapper {
+      background: var(--color-background-primary, var(--tln-bg-primary));
+      color: var(--color-text-primary, var(--tln-text-primary));
+      border-radius: 10px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+      border: 1px solid var(--color-border-primary, var(--tln-border-primary));
+    }
+    .leaflet-popup-tip {
+      background: var(--color-background-primary, var(--tln-bg-primary));
+    }
+    .leaflet-popup-content {
+      margin: 10px 12px;
+      font-size: 12px;
+      line-height: 1.45;
+      min-width: 170px;
+    }
+    .popup-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .popup-row {
+      color: var(--color-text-secondary, var(--tln-text-secondary));
+      margin-top: 2px;
+    }
+    .popup-row strong {
+      color: var(--color-text-primary, var(--tln-text-primary));
+    }
+    .popup-link {
+      display: inline-block;
+      margin-top: 6px;
+      color: #2563eb;
+      text-decoration: none;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    [data-theme="dark"] .popup-link { color: #60a5fa; }
+    .popup-link:hover { text-decoration: underline; }
+    .leaflet-control-attribution {
+      font-size: 9.5px !important;
+      background: rgba(255, 255, 255, 0.72) !important;
+      color: #334155 !important;
+    }
+    [data-theme="dark"] .leaflet-control-attribution {
+      background: rgba(15, 23, 42, 0.78) !important;
+      color: #cbd5e1 !important;
+    }
+    [data-theme="dark"] .leaflet-control-attribution a {
+      color: #93c5fd !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="appShell" class="app-shell">
+    <div class="topbar">
+      <div class="topbar-left">
+        <span id="titleText" class="title">Tallinna Ühistransport</span>
+        <span id="statusPill" class="pill">Laen kaarti…</span>
+      </div>
+      <div class="controls">
+        <button id="btnAuto" class="btn" title="Automaatne värskendus iga 10 sekundi järel" style="display:none;">
+          <span id="autoDot" class="dot-live"></span> 10s
+        </button>
+        <button id="btnRefresh" class="btn" title="Värskenda reaalaja andmeid" style="display:none;">↻ Värskenda</button>
+        <button id="btnFit" class="btn" title="Sobita kõik markerid vaatesse">⌖ Sobita</button>
+      </div>
+    </div>
+
+    <div id="mapWrap" class="map-wrap">
+      <div id="map"></div>
+      <div id="overlayMsg" class="map-overlay-msg">
+        <div id="overlayCard" class="map-overlay-card">Ootan andmeid…</div>
+      </div>
+    </div>
+
+    <div id="tray" class="tray hidden"></div>
+  </div>
+
+  <script>
+/* __LEAFLET_JS__ */
+  </script>
+
+  <script type="module">
+/* __EXT_APPS_JS__ */
+
+    const COLORS = {
+      bus: '#1d4ed8',
+      tram: '#dc2626',
+      trolley: '#15803d',
+      night_bus: '#6d28d9',
+      regional_bus: '#d97706',
+      unknown: '#475569',
+    };
+
+    const TYPE_LABELS = {
+      bus: 'Buss',
+      tram: 'Tramm',
+      trolley: 'Troll',
+      night_bus: 'Ööbuss',
+      regional_bus: 'Maakonnaliin',
+      unknown: 'Sõiduk',
+    };
+
+    const app = new App({ name: 'tlntransport-map', version: '0.2.0' }, {});
+
+    const appShellEl = document.getElementById('appShell');
+    const mapWrapEl = document.getElementById('mapWrap');
+    const titleEl = document.getElementById('titleText');
+    const statusPillEl = document.getElementById('statusPill');
+    const btnAuto = document.getElementById('btnAuto');
+    const autoDot = document.getElementById('autoDot');
+    const btnRefresh = document.getElementById('btnRefresh');
+    const btnFit = document.getElementById('btnFit');
+    const overlayMsg = document.getElementById('overlayMsg');
+    const overlayCard = document.getElementById('overlayCard');
+    const trayEl = document.getElementById('tray');
+
+    let currentTheme = null;
+    let lastPayload = null;
+    let lastToolInput = null;
+    let selectedTripIdx = 0;
+    let selectedRouteDir = 'all';
+    let autoRefreshTimer = null;
+    let isRefreshing = false;
+    let viewEpoch = 0;
+    let hasInitialFit = false;
+    let currentBoundsPoints = [];
+    let markerIndex = new Map();
+
+    // Initialize Leaflet map centered on Tallinn (tiles deferred until host theme is known)
+    const map = L.map('map', {
+      center: [59.43696, 24.75353],
+      zoom: 13,
+      zoomControl: true,
+    });
+    map.attributionControl.setPrefix('Leaflet');
+
+    const dataLayer = L.layerGroup().addTo(map);
+    let tileLayer = null;
+
+    // Single delegated click handler for validated external map links inside popups
+    map.getContainer().addEventListener('click', (e) => {
+      const link = e.target?.closest?.('a[data-open-url]');
+      if (!link) return;
+      e.preventDefault();
+      openExternalUrl(link.getAttribute('data-open-url'));
+    });
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => {
+        requestAnimationFrame(() => map.invalidateSize({ animate: false }));
+      });
+      ro.observe(mapWrapEl);
+    }
+
+    function createTileLayer(theme) {
+      const url = theme === 'dark'
+        ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+        : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+      const tl = L.tileLayer(url, {
+        maxZoom: 19,
+        subdomains: 'abcd',
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+      });
+      tl.on('tileerror', () => {
+        if (!tl._fellBackToOsm) {
+          tl._fellBackToOsm = true;
+          tl.setUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+        }
+      });
+      return tl;
+    }
+
+    function setMapTheme(theme) {
+      const next = theme === 'dark' ? 'dark' : 'light';
+      if (tileLayer && next === currentTheme) return;
+      currentTheme = next;
+      document.documentElement.setAttribute('data-theme', next);
+      if (tileLayer) map.removeLayer(tileLayer);
+      tileLayer = createTileLayer(next).addTo(map);
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function sanitizeExternalUrl(raw) {
+      if (typeof raw !== 'string' || !raw.trim()) return null;
+      try {
+        const parsed = new URL(raw.trim());
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return parsed.href;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    function popupLinkHtml(rawUrl) {
+      const safe = sanitizeExternalUrl(rawUrl);
+      if (!safe) return '';
+      return `<a class="popup-link" href="#" data-open-url="${escapeHtml(safe)}">Ava Google Mapsis ↗</a>`;
+    }
+
+    async function openExternalUrl(rawUrl) {
+      const safeUrl = sanitizeExternalUrl(rawUrl);
+      if (!safeUrl) return;
+      try {
+        const caps = app.getHostCapabilities();
+        if (caps?.openLinks) {
+          const res = await app.openLink({ url: safeUrl });
+          if (!res?.isError) return;
+        }
+      } catch (_) {}
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
+    }
+
+    function approxMeters(pt1, pt2) {
+      if (!pt1 || !pt2) return Infinity;
+      const dLat = (pt1[0] - pt2[0]) * 111000;
+      const dLng = (pt1[1] - pt2[1]) * 56000;
+      return Math.hypot(dLat, dLng);
+    }
+
+    function transportColor(t) {
+      return COLORS[t] || COLORS.unknown;
+    }
+
+    function badgeClass(t) {
+      return 'badge badge-' + (COLORS[t] ? t : 'unknown');
+    }
+
+    function makeVehicleIcon(routeNum, transportType, bearingDeg, highlight) {
+      const color = transportColor(transportType);
+      const label = escapeHtml(routeNum || '?');
+      const hasBearing = Number.isFinite(bearingDeg);
+      const safeBearing = hasBearing ? ((Math.round(bearingDeg) % 360) + 360) % 360 : 0;
+      const ring = highlight ? 'stroke="#f59e0b" stroke-width="3"' : 'stroke="#ffffff" stroke-width="2"';
+      const arrow = hasBearing
+        ? `<g transform="rotate(${safeBearing} 22 22)"><polygon points="22,2 27,10 17,10" fill="${color}" stroke="#ffffff" stroke-width="1.2"/></g>`
+        : '';
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
+          ${arrow}
+          <circle cx="22" cy="22" r="13" fill="${color}" ${ring}/>
+          <text x="22" y="26" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="${label.length > 3 ? 9 : 11}" font-weight="700">${label}</text>
+        </svg>`;
+      return L.divIcon({
+        className: 'tln-div-icon',
+        html: svg,
+        iconSize: [44, 44],
+        iconAnchor: [22, 22],
+        popupAnchor: [0, -16],
+      });
+    }
+
+    function makeStopIcon(kind = 'stop') {
+      const fill = kind === 'origin' ? '#16a34a'
+        : kind === 'dest' ? '#dc2626'
+        : kind === 'transfer' ? '#f59e0b'
+        : kind === 'focus' ? '#2563eb'
+        : '#0f172a';
+      const r = kind === 'stop' ? 6 : 8;
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="${r}" fill="${fill}" stroke="#ffffff" stroke-width="2.5"/>
+        </svg>`;
+      return L.divIcon({
+        className: 'tln-div-icon',
+        html: svg,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+        popupAnchor: [0, -10],
+      });
+    }
+
+    function makePinIcon(color, text) {
+      const safe = escapeHtml(text || '');
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="30" height="38" viewBox="0 0 30 38">
+          <path d="M15 1C7.8 1 2 6.8 2 14c0 9.6 13 23 13 23s13-13.4 13-23C28 6.8 22.2 1 15 1z" fill="${color}" stroke="#ffffff" stroke-width="2"/>
+          <text x="15" y="18" text-anchor="middle" fill="#ffffff" font-family="system-ui,sans-serif" font-size="11" font-weight="700">${safe}</text>
+        </svg>`;
+      return L.divIcon({
+        className: 'tln-div-icon',
+        html: svg,
+        iconSize: [30, 38],
+        iconAnchor: [15, 37],
+        popupAnchor: [0, -32],
+      });
+    }
+
+    function fitCurrentBounds(force = false) {
+      if (!currentBoundsPoints.length) return;
+      if (!force && hasInitialFit) return;
+      hasInitialFit = true;
+      map.invalidateSize({ animate: false });
+      if (currentBoundsPoints.length === 1) {
+        map.setView(currentBoundsPoints[0], 15);
+      } else {
+        const bounds = L.latLngBounds(currentBoundsPoints);
+        map.fitBounds(bounds, { padding: [32, 32], maxZoom: 16 });
+      }
+    }
+
+    function setOverlay(text) {
+      if (!text) {
+        overlayMsg.classList.add('hidden');
+      } else {
+        overlayCard.textContent = text;
+        overlayMsg.classList.remove('hidden');
+      }
+    }
+
+    function unwrapToolResult(result) {
+      if (!result) return null;
+      if (result.structuredContent && typeof result.structuredContent === 'object') {
+        if (result.structuredContent.result && typeof result.structuredContent.result === 'object') {
+          return result.structuredContent.result;
+        }
+        return result.structuredContent;
+      }
+      const blocks = Array.isArray(result.content) ? result.content : [];
+      for (const b of blocks) {
+        if (b && b.type === 'text' && typeof b.text === 'string') {
+          try {
+            return JSON.parse(b.text);
+          } catch (_) {
+            if (result.isError) return { error: b.text };
+          }
+        }
+      }
+      if (result.isError) return { error: 'Tööriista päring ebaõnnestus' };
+      return null;
+    }
+
+    function detectViewKind(data) {
+      if (!data || typeof data !== 'object') return 'empty';
+      if (Array.isArray(data.options) && data.origin && data.destination) return 'plan_trip';
+      if (Array.isArray(data.departures) && Array.isArray(data.platforms_queried)) return 'departures';
+      if (Array.isArray(data.directions) && data.route_num) return 'route_details';
+      if (Array.isArray(data.vehicles)) return 'vehicles';
+      if (Array.isArray(data.addresses) && Array.isArray(data.nearby_stops)) return 'geocode';
+      if (Array.isArray(data.stops) && typeof data.lat === 'number' && typeof data.lng === 'number') return 'nearby_stops';
+      return 'empty';
+    }
+
+    function inferRefreshSpec(data, kind) {
+      if (data && data._ui_query && data._ui_query.tool) {
+        return data._ui_query;
+      }
+      if (kind === 'departures' && data.searched_stop) {
+        const args = { stop: data.searched_stop };
+        if (lastToolInput?.route_filter) args.route_filter = lastToolInput.route_filter;
+        if (lastToolInput?.limit != null) args.limit = lastToolInput.limit;
+        return { tool: 'get_departures', args };
+      }
+      if (kind === 'route_details' && data.route_num) {
+        return { tool: 'get_route_details', args: { route_num: data.route_num, include_live_vehicles: true } };
+      }
+      if (kind === 'vehicles') {
+        const args = {};
+        if (data.route_filter) args.route_num = data.route_filter;
+        if (data.transport_type) args.transport_type = data.transport_type;
+        if (data.destination_filter) args.destination = data.destination_filter;
+        if (data.vehicle_number_filter) args.vehicle_number = data.vehicle_number_filter;
+        if (data.near_lat != null && data.near_lng != null) {
+          args.near_lat = data.near_lat;
+          args.near_lng = data.near_lng;
+        }
+        if (data.radius_meters != null) args.radius_meters = data.radius_meters;
+        return { tool: 'get_vehicle_locations', args };
+      }
+      return null;
+    }
+
+    function updateLiveButtons(data, kind) {
+      const caps = (() => { try { return app.getHostCapabilities(); } catch (_) { return null; } })();
+      const canCall = Boolean(caps?.serverTools);
+      const spec = inferRefreshSpec(data, kind);
+      const isLiveKind = kind === 'departures' || kind === 'vehicles' || kind === 'route_details';
+      if (canCall && spec && isLiveKind) {
+        btnRefresh.style.display = '';
+        btnAuto.style.display = '';
+      } else {
+        btnRefresh.style.display = 'none';
+        btnAuto.style.display = 'none';
+        stopAutoRefresh();
+      }
+    }
+
+    function renderDepartures(data, isRefresh) {
+      const stopLabel = data.resolved_via_address || data.searched_stop || 'Peatus';
+      const deps = data.departures || [];
+      const platforms = data.platforms_queried || [];
+      let liveCount = 0;
+
+      for (const p of platforms) {
+        if (typeof p.lat !== 'number' || typeof p.lng !== 'number') continue;
+        currentBoundsPoints.push([p.lat, p.lng]);
+        const routesHtml = (p.routes || []).slice(0, 12).map((r) => `<strong>${escapeHtml(r)}</strong>`).join(', ');
+        const m = L.marker([p.lat, p.lng], { icon: makeStopIcon('focus') }).addTo(dataLayer);
+        m.bindPopup(`
+          <div class="popup-head">Peatus: ${escapeHtml(p.name || p.stop_name)}</div>
+          <div class="popup-row">Kood: ${escapeHtml(p.stop_id)}${p.street ? ' · ' + escapeHtml(p.street) : ''}</div>
+          ${routesHtml ? `<div class="popup-row">Liinid: ${routesHtml}</div>` : ''}
+        `);
+      }
+
+      trayEl.innerHTML = '';
+      for (let i = 0; i < deps.length; i++) {
+        const d = deps[i];
+        const hasVeh = typeof d.vehicle_lat === 'number' && typeof d.vehicle_lng === 'number';
+        const key = 'dep-' + i;
+        const eta = d.remaining_minutes === 0 ? 'Nüüd' : `${escapeHtml(d.remaining_minutes ?? '?')} min`;
+
+        if (hasVeh) {
+          liveCount++;
+          currentBoundsPoints.push([d.vehicle_lat, d.vehicle_lng]);
+          const m = L.marker([d.vehicle_lat, d.vehicle_lng], {
+            icon: makeVehicleIcon(d.route_num, d.transport_type, d.vehicle_bearing_deg, i === 0),
+            zIndexOffset: 200 - i,
+          }).addTo(dataLayer);
+          const delayCls = (Number(d.delay_seconds) || 0) >= 120 ? 'delay-late' : 'delay-ok';
+          const stopsTxt = d.vehicle_stops_away != null ? `${escapeHtml(d.vehicle_stops_away)} peatuse kaugusel` : '';
+          const distTxt = d.vehicle_distance_m != null ? ` (${escapeHtml(d.vehicle_distance_m)} m)` : '';
+          const currTxt = d.vehicle_current_stop ? `Hetkel: <strong>${escapeHtml(d.vehicle_current_stop)}</strong>` : '';
+          const nextTxt = d.vehicle_next_stop ? ` → ${escapeHtml(d.vehicle_next_stop)}` : '';
+          m.bindPopup(`
+            <div class="popup-head">
+              <span class="${badgeClass(d.transport_type)}">${escapeHtml(d.route_num)}</span>
+              <span>${escapeHtml(d.destination)}</span>
+            </div>
+            <div class="popup-row">Saabub: <strong>${eta}</strong> (${escapeHtml(d.expected_time)}) · <span class="${delayCls}">${escapeHtml(d.delay_text)}</span></div>
+            ${stopsTxt ? `<div class="popup-row">${stopsTxt}${distTxt}</div>` : ''}
+            ${currTxt ? `<div class="popup-row">${currTxt}${nextTxt}</div>` : ''}
+            <div class="popup-row">Sõiduk #${escapeHtml(d.vehicle_number || '—')} · ${escapeHtml(d.vehicle_status || '')}${d.low_floor ? ' · ♿' : ''}</div>
+            ${popupLinkHtml(d.map_url)}
+          `);
+          markerIndex.set(key, { marker: m, latlng: [d.vehicle_lat, d.vehicle_lng] });
+        }
+
+        const chip = document.createElement('button');
+        chip.className = 'chip';
+        const sub = d.vehicle_stops_away != null
+          ? `${d.vehicle_stops_away} peat.`
+          : (d.vehicle_status || d.delay_text || '');
+        chip.innerHTML = `
+          <span class="${badgeClass(d.transport_type)}">${escapeHtml(d.route_num)}</span>
+          <span>${escapeHtml(d.destination)}</span>
+          <span class="chip-meta">${eta} · ${escapeHtml(sub)}</span>
+        `;
+        chip.addEventListener('click', () => {
+          const entry = markerIndex.get(key);
+          if (entry) {
+            map.flyTo(entry.latlng, Math.max(map.getZoom(), 15), { duration: 0.45 });
+            entry.marker.openPopup();
+          } else if (typeof d.lat === 'number' && typeof d.lng === 'number') {
+            map.flyTo([d.lat, d.lng], 15, { duration: 0.45 });
+          }
+        });
+        trayEl.appendChild(chip);
+      }
+
+      titleEl.textContent = stopLabel;
+      statusPillEl.className = liveCount > 0 ? 'pill pill-live' : 'pill';
+      statusPillEl.textContent = `${deps.length} väljumist · ${liveCount} GPS-is`;
+      trayEl.classList.toggle('hidden', deps.length === 0);
+      setOverlay(currentBoundsPoints.length ? null : 'Väljumisi ei leitud');
+      fitCurrentBounds(!isRefresh);
+    }
+
+    function renderVehicles(data, isRefresh) {
+      const vehicles = data.vehicles || [];
+      const label = data.route_filter
+        ? `Liin ${data.route_filter}`
+        : data.near_stop
+        ? `Lähimad: ${data.near_stop}`
+        : 'Reaalajas sõidukid';
+
+      if (typeof data.near_lat === 'number' && typeof data.near_lng === 'number') {
+        currentBoundsPoints.push([data.near_lat, data.near_lng]);
+        L.marker([data.near_lat, data.near_lng], { icon: makePinIcon('#2563eb', '•') })
+          .addTo(dataLayer)
+          .bindPopup(`<div class="popup-head">${escapeHtml(data.near_stop || 'Otsingupunkt')}</div>`);
+        if (typeof data.radius_meters === 'number' && data.radius_meters > 0) {
+          L.circle([data.near_lat, data.near_lng], {
+            radius: data.radius_meters,
+            color: '#2563eb',
+            weight: 1.5,
+            fillColor: '#3b82f6',
+            fillOpacity: 0.08,
+            dashArray: '5,5',
+          }).addTo(dataLayer);
+        }
+      }
+
+      trayEl.innerHTML = '';
+      for (let i = 0; i < vehicles.length; i++) {
+        const v = vehicles[i];
+        if (typeof v.lat !== 'number' || typeof v.lng !== 'number') continue;
+        currentBoundsPoints.push([v.lat, v.lng]);
+        const key = 'veh-' + i;
+        const m = L.marker([v.lat, v.lng], {
+          icon: makeVehicleIcon(v.route_num, v.transport_type, v.bearing_deg, false),
+        }).addTo(dataLayer);
+        const speedTxt = v.speed_kmh != null ? `${escapeHtml(v.speed_kmh)} km/h` : '—';
+        m.bindPopup(`
+          <div class="popup-head">
+            <span class="${badgeClass(v.transport_type)}">${escapeHtml(v.route_num)}</span>
+            <span>${escapeHtml(v.destination || TYPE_LABELS[v.transport_type] || 'Sõiduk')}</span>
+          </div>
+          ${v.current_stop_name ? `<div class="popup-row">Peatus: <strong>${escapeHtml(v.current_stop_name)}</strong>${v.next_stop_name ? ' → ' + escapeHtml(v.next_stop_name) : ''}</div>` : ''}
+          <div class="popup-row">Kiirus: ${speedTxt} · Sõiduk #${escapeHtml(v.vehicle_number)}${v.low_floor ? ' · ♿' : ''}</div>
+          ${v.distance_m != null ? `<div class="popup-row">Kaugus: <strong>${escapeHtml(v.distance_m)} m</strong></div>` : ''}
+          ${popupLinkHtml(v.map_url)}
+        `);
+        markerIndex.set(key, { marker: m, latlng: [v.lat, v.lng] });
+
+        if (i < 15) {
+          const chip = document.createElement('button');
+          chip.className = 'chip';
+          const meta = v.distance_m != null ? `${v.distance_m} m` : (v.current_stop_name || `${v.speed_kmh ?? 0} km/h`);
+          chip.innerHTML = `
+            <span class="${badgeClass(v.transport_type)}">${escapeHtml(v.route_num)}</span>
+            <span>${escapeHtml(v.destination || '#' + v.vehicle_number)}</span>
+            <span class="chip-meta">${escapeHtml(meta)}</span>
+          `;
+          chip.addEventListener('click', () => {
+            map.flyTo([v.lat, v.lng], Math.max(map.getZoom(), 15), { duration: 0.45 });
+            m.openPopup();
+          });
+          trayEl.appendChild(chip);
+        }
+      }
+
+      titleEl.textContent = label;
+      statusPillEl.className = vehicles.length > 0 ? 'pill pill-live' : 'pill';
+      statusPillEl.textContent = `${vehicles.length} sõidukit`;
+      trayEl.classList.toggle('hidden', vehicles.length === 0);
+      setOverlay(currentBoundsPoints.length ? null : 'Sõidukeid ei leitud');
+      fitCurrentBounds(!isRefresh);
+    }
+
+    function renderRouteDetails(data, isRefresh) {
+      const dirs = data.directions || [];
+      if (selectedRouteDir !== 'all' && Number(selectedRouteDir) >= dirs.length) {
+        selectedRouteDir = 'all';
+      }
+      const baseColor = transportColor(data.transport_type);
+      const dirColors = [baseColor, '#0d9488', '#7c3aed', '#ea580c'];
+
+      dirs.forEach((d, idx) => {
+        if (selectedRouteDir !== 'all' && selectedRouteDir !== String(idx)) return;
+        const pts = (d.stops || [])
+          .filter((s) => typeof s.lat === 'number' && typeof s.lng === 'number')
+          .map((s) => [s.lat, s.lng]);
+        if (pts.length >= 2) {
+          L.polyline(pts, {
+            color: dirColors[idx % dirColors.length],
+            weight: 4,
+            opacity: 0.78,
+          }).addTo(dataLayer);
+        }
+        for (const s of (d.stops || [])) {
+          if (typeof s.lat !== 'number' || typeof s.lng !== 'number') continue;
+          currentBoundsPoints.push([s.lat, s.lng]);
+          L.circleMarker([s.lat, s.lng], {
+            radius: 4,
+            color: '#ffffff',
+            weight: 1.5,
+            fillColor: dirColors[idx % dirColors.length],
+            fillOpacity: 0.95,
+          }).addTo(dataLayer).bindPopup(`
+            <div class="popup-head">${escapeHtml(s.name)}</div>
+            <div class="popup-row">Suund: ${escapeHtml(d.name)}</div>
+          `);
+        }
+        for (const v of (d.active_vehicles || [])) {
+          if (typeof v.lat !== 'number' || typeof v.lng !== 'number') continue;
+          currentBoundsPoints.push([v.lat, v.lng]);
+          const m = L.marker([v.lat, v.lng], {
+            icon: makeVehicleIcon(data.route_num, data.transport_type, v.bearing_deg, Boolean(v.bunching)),
+            zIndexOffset: 250,
+          }).addTo(dataLayer);
+          const speedTxt = v.speed_kmh != null ? `${escapeHtml(v.speed_kmh)} km/h` : '—';
+          m.bindPopup(`
+            <div class="popup-head">
+              <span class="${badgeClass(data.transport_type)}">${escapeHtml(data.route_num)}</span>
+              <span>${escapeHtml(v.destination || d.name)}</span>
+            </div>
+            ${v.current_stop_name ? `<div class="popup-row">Peatus: <strong>${escapeHtml(v.current_stop_name)}</strong>${v.next_stop_name ? ' → ' + escapeHtml(v.next_stop_name) : ''}</div>` : ''}
+            <div class="popup-row">Kiirus: ${speedTxt} · #${escapeHtml(v.vehicle_number)}${v.bunching ? ' · ⚠ Kokkujooks' : ''}</div>
+            ${popupLinkHtml(v.map_url)}
+          `);
+        }
+      });
+
+      // Kuva ka suunata (ümbersõidul/depooteel) aktiivsed sõidukid, kui vaadatakse kõiki suundi
+      if (selectedRouteDir === 'all') {
+        for (const v of (data.unassigned_vehicles || [])) {
+          if (typeof v.lat !== 'number' || typeof v.lng !== 'number') continue;
+          currentBoundsPoints.push([v.lat, v.lng]);
+          const m = L.marker([v.lat, v.lng], {
+            icon: makeVehicleIcon(data.route_num, data.transport_type, v.bearing_deg, false),
+            zIndexOffset: 220,
+          }).addTo(dataLayer);
+          const speedTxt = v.speed_kmh != null ? `${escapeHtml(v.speed_kmh)} km/h` : '—';
+          m.bindPopup(`
+            <div class="popup-head">
+              <span class="${badgeClass(data.transport_type)}">${escapeHtml(data.route_num)}</span>
+              <span>${escapeHtml(v.destination || 'Suund tuvastamata')}</span>
+            </div>
+            <div class="popup-row">Suund tuvastamata (ümbersõit või liiniväline)</div>
+            <div class="popup-row">Kiirus: ${speedTxt} · #${escapeHtml(v.vehicle_number)}</div>
+            ${popupLinkHtml(v.map_url)}
+          `);
+        }
+      }
+
+      trayEl.innerHTML = '';
+      const addDirChip = (id, label, count) => {
+        const chip = document.createElement('button');
+        chip.className = 'chip' + (selectedRouteDir === id ? ' selected' : '');
+        const countHtml = count != null ? `<span class="chip-meta">${escapeHtml(count)} sõidukit</span>` : '';
+        chip.innerHTML = `<span>${escapeHtml(label)}</span>${countHtml}`;
+        chip.addEventListener('click', () => {
+          selectedRouteDir = id;
+          hasInitialFit = false;
+          renderPayload(lastPayload, false);
+        });
+        trayEl.appendChild(chip);
+      };
+
+      addDirChip('all', 'Mõlemad suunad', data.total_active_vehicles ?? null);
+      dirs.forEach((d, idx) => {
+        addDirChip(String(idx), d.name || d.direction_id, d.active_vehicles_count ?? null);
+      });
+
+      titleEl.textContent = `${TYPE_LABELS[data.transport_type] || 'Liin'} ${data.route_num}`;
+      statusPillEl.className = (data.total_active_vehicles || 0) > 0 ? 'pill pill-live' : 'pill';
+      statusPillEl.textContent = `${data.total_active_vehicles ?? 0} aktiivset sõidukit`;
+      trayEl.classList.remove('hidden');
+      setOverlay(currentBoundsPoints.length ? null : 'Marsruudi andmed puuduvad');
+      fitCurrentBounds(!isRefresh);
+    }
+
+    function renderPlanTrip(data, isRefresh) {
+      const options = data.options || [];
+      if (selectedTripIdx >= options.length) selectedTripIdx = 0;
+      const opt = options[selectedTripIdx];
+
+      const orig = data.origin || {};
+      const dest = data.destination || {};
+      const origPt = (typeof orig.lat === 'number' && typeof orig.lng === 'number') ? [orig.lat, orig.lng] : null;
+      const destPt = (typeof dest.lat === 'number' && typeof dest.lng === 'number') ? [dest.lat, dest.lng] : null;
+
+      if (origPt) {
+        currentBoundsPoints.push(origPt);
+        L.marker(origPt, { icon: makePinIcon('#16a34a', 'A'), zIndexOffset: 300 })
+          .addTo(dataLayer)
+          .bindPopup(`<div class="popup-head">Algus</div><div class="popup-row">${escapeHtml(orig.label || orig.query)}</div>`);
+      }
+      if (destPt) {
+        currentBoundsPoints.push(destPt);
+        L.marker(destPt, { icon: makePinIcon('#dc2626', 'B'), zIndexOffset: 300 })
+          .addTo(dataLayer)
+          .bindPopup(`<div class="popup-head">Sihtkoht</div><div class="popup-row">${escapeHtml(dest.label || dest.query)}</div>`);
+      }
+
+      if (opt) {
+        const legs = opt.legs || [];
+        let prevEndPt = origPt;
+        let prevLegAlightPopup = null;
+
+        legs.forEach((leg, legIdx) => {
+          const pts = Array.isArray(leg.path) && leg.path.length >= 2 ? leg.path : [];
+          const col = transportColor(leg.transport_type);
+
+          if (pts.length >= 2) {
+            const samePointAsPrev = prevEndPt && approxMeters(prevEndPt, pts[0]) <= 15;
+            if (prevEndPt && !samePointAsPrev) {
+              L.polyline([prevEndPt, pts[0]], {
+                color: '#64748b',
+                weight: 3,
+                dashArray: '6,6',
+                opacity: 0.85,
+              }).addTo(dataLayer);
+            }
+            L.polyline(pts, {
+              color: col,
+              weight: 5,
+              opacity: 0.9,
+            }).addTo(dataLayer);
+            for (const pt of pts) currentBoundsPoints.push(pt);
+
+            const nextDep = (leg.next_departures || [])[0];
+            const depStr = nextDep
+              ? `Järgmine: <strong>${escapeHtml(nextDep.expected_time)}</strong> (${escapeHtml(nextDep.remaining_minutes)} min)`
+              : '';
+            const waitRow = (legIdx > 0 && opt.transfer_wait_minutes != null)
+              ? `<div class="popup-row">Ümberistumise ooteaeg: <strong>${escapeHtml(opt.transfer_wait_minutes)} min</strong></div>`
+              : '';
+
+            // Kui algus/ümberistumine kattub sama punktiga, ühendame ümberistumise info ühte markerisse
+            const boardHtml = `
+              <div class="popup-head">
+                <span class="${badgeClass(leg.transport_type)}">${escapeHtml(leg.route_num)}</span>
+                <span>${legIdx === 0 ? 'Pealeminek' : 'Ümberistumine'}: ${escapeHtml(leg.from_stop_name)}</span>
+              </div>
+              ${waitRow}
+              <div class="popup-row">Suund: ${escapeHtml(leg.direction_name)}</div>
+              <div class="popup-row">Sõit: ${escapeHtml(leg.stops_between)} peatust (~${escapeHtml(leg.estimated_minutes)} min)</div>
+              ${depStr ? `<div class="popup-row">${depStr}</div>` : ''}
+            `;
+
+            if (legIdx === 0 && origPt && approxMeters(origPt, pts[0]) <= 15) {
+              // Pin A on juba samas punktis — lisame detailse pealemineku markerile väikese nihkega või uue markerina
+              L.marker(pts[0], { icon: makeStopIcon('origin'), zIndexOffset: 250 })
+                .addTo(dataLayer)
+                .bindPopup(boardHtml);
+            } else {
+              L.marker(pts[0], { icon: makeStopIcon(legIdx === 0 ? 'origin' : 'transfer'), zIndexOffset: 260 })
+                .addTo(dataLayer)
+                .bindPopup(boardHtml);
+            }
+
+            const endPt = pts[pts.length - 1];
+            const isLastLeg = legIdx === legs.length - 1;
+            const nextLegPts = (!isLastLeg && Array.isArray(legs[legIdx + 1]?.path)) ? legs[legIdx + 1].path : null;
+            const nextIsSameStop = nextLegPts && nextLegPts.length >= 2 && approxMeters(endPt, nextLegPts[0]) <= 15;
+
+            if (!nextIsSameStop) {
+              L.marker(endPt, { icon: makeStopIcon(isLastLeg ? 'dest' : 'transfer'), zIndexOffset: 240 })
+                .addTo(dataLayer)
+                .bindPopup(`
+                  <div class="popup-head">${isLastLeg ? 'Mahaminek' : 'Ümberistumine'}: ${escapeHtml(leg.to_stop_name)}</div>
+                  ${!isLastLeg && opt.transfer_wait_minutes != null ? `<div class="popup-row">Ooteaeg: <strong>${escapeHtml(opt.transfer_wait_minutes)} min</strong></div>` : ''}
+                `);
+            }
+
+            prevEndPt = endPt;
+          }
+        });
+
+        if (prevEndPt && destPt && approxMeters(prevEndPt, destPt) > 15) {
+          L.polyline([prevEndPt, destPt], {
+            color: '#64748b',
+            weight: 3,
+            dashArray: '6,6',
+            opacity: 0.85,
+          }).addTo(dataLayer);
+        }
+      }
+
+      trayEl.innerHTML = '';
+      options.forEach((o, idx) => {
+        const chip = document.createElement('button');
+        chip.className = 'chip' + (idx === selectedTripIdx ? ' selected' : '');
+        const badges = (o.legs || [])
+          .map((l) => `<span class="${badgeClass(l.transport_type)}">${escapeHtml(l.route_num)}</span>`)
+          .join('<span class="chip-meta">→</span>');
+        const mins = o.realtime_total_minutes != null ? `${o.realtime_total_minutes} min` : `~${o.estimated_total_minutes} min`;
+        chip.innerHTML = `${badges}<span class="chip-meta">${escapeHtml(mins)}${o.transfers ? ' · 1 ümb.' : ' · otse'}</span>`;
+        chip.addEventListener('click', () => {
+          selectedTripIdx = idx;
+          hasInitialFit = false;
+          renderPayload(lastPayload, false);
+        });
+        trayEl.appendChild(chip);
+      });
+
+      titleEl.textContent = `${orig.query || 'Algus'} → ${dest.query || 'Sihtkoht'}`;
+      statusPillEl.className = 'pill';
+      statusPillEl.textContent = `${options.length} varianti`;
+      trayEl.classList.toggle('hidden', options.length === 0);
+      setOverlay(options.length ? null : (data.note || 'Teekonda ei leitud'));
+      fitCurrentBounds(!isRefresh);
+    }
+
+    function renderNearbyOrGeocode(data, kind, isRefresh) {
+      let centerLat = data.lat;
+      let centerLng = data.lng;
+      let centerLabel = 'Valitud asukoht';
+      let stops = data.stops || [];
+
+      if (kind === 'geocode') {
+        const top = (data.addresses || [])[0];
+        if (top) {
+          centerLat = top.lat;
+          centerLng = top.lng;
+          centerLabel = top.address || top.short_address || data.query;
+        }
+        stops = data.nearby_stops || [];
+      }
+
+      if (typeof centerLat === 'number' && typeof centerLng === 'number') {
+        currentBoundsPoints.push([centerLat, centerLng]);
+        L.marker([centerLat, centerLng], { icon: makePinIcon('#dc2626', '★') })
+          .addTo(dataLayer)
+          .bindPopup(`<div class="popup-head">${escapeHtml(centerLabel)}</div>`);
+        const rad = Number(data.radius_meters ?? data.nearby_stops_radius_m ?? 500) || 500;
+        L.circle([centerLat, centerLng], {
+          radius: rad,
+          color: '#2563eb',
+          weight: 1.5,
+          fillColor: '#3b82f6',
+          fillOpacity: 0.08,
+          dashArray: '5,5',
+        }).addTo(dataLayer);
+      }
+
+      trayEl.innerHTML = '';
+      for (const s of stops) {
+        if (typeof s.lat !== 'number' || typeof s.lng !== 'number') continue;
+        currentBoundsPoints.push([s.lat, s.lng]);
+        const routesHtml = (s.routes || []).slice(0, 12).map((r) => `<strong>${escapeHtml(r)}</strong>`).join(', ');
+        const distPopup = s.distance_m != null ? `Kaugus: <strong>${escapeHtml(s.distance_m)} m</strong>` : '';
+        const m = L.marker([s.lat, s.lng], { icon: makeStopIcon('focus') }).addTo(dataLayer);
+        m.bindPopup(`
+          <div class="popup-head">${escapeHtml(s.name)}</div>
+          <div class="popup-row">${distPopup}${s.street ? (distPopup ? ' · ' : '') + escapeHtml(s.street) : ''}</div>
+          ${routesHtml ? `<div class="popup-row">Liinid: ${routesHtml}</div>` : ''}
+        `);
+
+        const chip = document.createElement('button');
+        chip.className = 'chip';
+        const routesChip = (s.routes || []).slice(0, 4).map((r) => escapeHtml(r)).join(', ');
+        const distChip = s.distance_m != null ? `${escapeHtml(s.distance_m)} m` : '';
+        const metaParts = [distChip, routesChip].filter(Boolean).join(' · ');
+        chip.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="chip-meta">${metaParts}</span>`;
+        chip.addEventListener('click', () => {
+          map.flyTo([s.lat, s.lng], 16, { duration: 0.4 });
+          m.openPopup();
+        });
+        trayEl.appendChild(chip);
+      }
+
+      titleEl.textContent = kind === 'geocode' ? (data.query || centerLabel) : 'Lähimad peatused';
+      statusPillEl.className = 'pill';
+      statusPillEl.textContent = `${stops.length} peatust`;
+      trayEl.classList.toggle('hidden', stops.length === 0);
+      setOverlay(currentBoundsPoints.length ? null : 'Peatusi ei leitud');
+      fitCurrentBounds(!isRefresh);
+    }
+
+    function renderPayload(data, isRefresh = false) {
+      lastPayload = data;
+      dataLayer.clearLayers();
+      markerIndex.clear();
+      currentBoundsPoints = [];
+
+      const kind = detectViewKind(data);
+      updateLiveButtons(data, kind);
+
+      if (data && data.error) {
+        titleEl.textContent = 'Tallinna Ühistransport';
+        statusPillEl.className = 'pill';
+        statusPillEl.textContent = 'Tulemus puudub';
+        trayEl.classList.add('hidden');
+        setOverlay(data.error);
+        return;
+      }
+
+      if (kind === 'departures') renderDepartures(data, isRefresh);
+      else if (kind === 'vehicles') renderVehicles(data, isRefresh);
+      else if (kind === 'route_details') renderRouteDetails(data, isRefresh);
+      else if (kind === 'plan_trip') renderPlanTrip(data, isRefresh);
+      else if (kind === 'geocode' || kind === 'nearby_stops') renderNearbyOrGeocode(data, kind, isRefresh);
+      else {
+        titleEl.textContent = 'Tallinna Ühistransport';
+        statusPillEl.className = 'pill';
+        statusPillEl.textContent = 'Valmis';
+        trayEl.classList.add('hidden');
+        setOverlay('Kaardiandmed puuduvad');
+      }
+    }
+
+    async function triggerRefresh() {
+      if (isRefreshing || !lastPayload) return;
+      const kind = detectViewKind(lastPayload);
+      const spec = inferRefreshSpec(lastPayload, kind);
+      if (!spec) return;
+      const myEpoch = viewEpoch;
+      isRefreshing = true;
+      btnRefresh.disabled = true;
+      try {
+        const res = await app.callServerTool({
+          name: spec.tool,
+          arguments: spec.args || {},
+        });
+        if (myEpoch !== viewEpoch) return;
+        if (res?.isError) {
+          statusPillEl.className = 'pill';
+          statusPillEl.textContent = 'Värskendus ebaõnnestus';
+          return;
+        }
+        const unwrapped = unwrapToolResult(res);
+        if (unwrapped && !unwrapped.error) {
+          renderPayload(unwrapped, true);
+        } else {
+          statusPillEl.className = 'pill';
+          statusPillEl.textContent = 'Värskendus ebaõnnestus';
+        }
+      } catch (err) {
+        if (myEpoch === viewEpoch) {
+          statusPillEl.className = 'pill';
+          statusPillEl.textContent = 'Ühenduse viga';
+        }
+        console.warn('Värskendus ebaõnnestus:', err);
+      } finally {
+        isRefreshing = false;
+        btnRefresh.disabled = false;
+      }
+    }
+
+    function stopAutoRefresh() {
+      if (autoRefreshTimer) {
+        clearInterval(autoRefreshTimer);
+        autoRefreshTimer = null;
+      }
+      btnAuto.classList.remove('btn-active');
+      autoDot.classList.remove('pulsing');
+    }
+
+    function toggleAutoRefresh() {
+      if (autoRefreshTimer) {
+        stopAutoRefresh();
+      } else {
+        btnAuto.classList.add('btn-active');
+        autoDot.classList.add('pulsing');
+        autoRefreshTimer = setInterval(triggerRefresh, 10000);
+      }
+    }
+
+    btnRefresh.addEventListener('click', triggerRefresh);
+    btnAuto.addEventListener('click', toggleAutoRefresh);
+    btnFit.addEventListener('click', () => fitCurrentBounds(true));
+    window.addEventListener('pagehide', stopAutoRefresh);
+
+    function applyHostCtx(ctx) {
+      if (!ctx) return;
+      if (ctx.theme) {
+        applyDocumentTheme(ctx.theme);
+        setMapTheme(ctx.theme);
+      } else if (!currentTheme) {
+        setMapTheme('light');
+      }
+      if (ctx.styles?.variables) {
+        applyHostStyleVariables(ctx.styles.variables);
+      }
+      if (ctx.styles?.css?.fonts) {
+        applyHostFonts(ctx.styles.css.fonts);
+      }
+      const dims = ctx.containerDimensions;
+      if (dims) {
+        const targetH = dims.height
+          ? Math.max(300, Math.min(dims.height, 800))
+          : dims.maxHeight
+          ? Math.max(300, Math.min(dims.maxHeight, 480))
+          : 480;
+        appShellEl.style.height = `${targetH}px`;
+        requestAnimationFrame(() => map.invalidateSize({ animate: false }));
+      }
+    }
+
+    // Registreeri kõik SEP-1865 elutsükli kuulajad ENNE connect() väljakutset
+    app.ontoolinput = ({ arguments: args }) => {
+      viewEpoch++;
+      stopAutoRefresh();
+      lastToolInput = args || {};
+      selectedTripIdx = 0;
+      selectedRouteDir = 'all';
+      hasInitialFit = false;
+      setOverlay('Laen reaalaja andmeid…');
+    };
+
+    app.ontoolresult = (result) => {
+      viewEpoch++;
+      selectedTripIdx = 0;
+      selectedRouteDir = 'all';
+      hasInitialFit = false;
+      const payload = unwrapToolResult(result);
+      if (payload) {
+        renderPayload(payload, false);
+      } else {
+        setOverlay('Andmete lugemine ebaõnnestus');
+      }
+    };
+
+    app.ontoolcancelled = () => {
+      viewEpoch++;
+      stopAutoRefresh();
+      setOverlay('Päring katkestati');
+    };
+
+    app.onteardown = async () => {
+      viewEpoch++;
+      stopAutoRefresh();
+      return {};
+    };
+
+    app.onhostcontextchanged = (ctx) => {
+      applyHostCtx(ctx);
+    };
+
+    try {
+      await app.connect();
+      const ctx = app.getHostContext();
+      applyHostCtx(ctx || { theme: 'light' });
+    } catch (err) {
+      console.error('MCP App connect ebaõnnestus:', err);
+      setMapTheme('light');
+      setOverlay('Ühendus MCP kliendiga ebaõnnestus');
+    }
+    setTimeout(() => map.invalidateSize({ animate: false }), 100);
+  </script>
+</body>
+</html>

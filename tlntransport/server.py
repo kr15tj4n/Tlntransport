@@ -56,6 +56,34 @@ SAFE_TOOL_META = {
     "readOnly": True,
 }
 
+# ============================================================================
+# INTERAKTIIVNE KAART (MCP APP UI — SEP-1865, OTSE VESTLUSAKNAS)
+# ============================================================================
+
+MAP_APP_URI = "ui://tlntransport/map.html"
+MAP_APP_MIME_TYPE = "text/html;profile=mcp-app"
+
+MAP_RESOURCE_META = {
+    "ui": {
+        "prefersBorder": False,
+        "csp": {
+            "resourceDomains": [
+                "https://tile.openstreetmap.org",
+                "https://*.basemaps.cartocdn.com",
+            ],
+        },
+    }
+}
+
+_MAX_MAP_HTML_BYTES = 1 * 1024 * 1024  # 1 MiB
+_map_html_cache: Tuple[Optional[Path], float, str] = (None, 0.0, "")
+
+MAP_TOOL_META = {
+    **SAFE_TOOL_META,
+    "ui": {"resourceUri": MAP_APP_URI},
+    "ui/resourceUri": MAP_APP_URI,
+}
+
 server = MCPServer(
     name="tlntransport",
     title="Tallinna Ühistransport",
@@ -287,10 +315,22 @@ async def _resolve_location_to_stops(
     # 2. Täpne SIRI ID või peatuse ID
     if raw.isdigit() and int(raw) in store.stops_by_siri_id:
         s = store.stops_by_siri_id[int(raw)]
-        return [s], {"query": location_query, "resolved_as": "stop_siri_id", "label": s.name}
+        return [s], {
+            "query": location_query,
+            "resolved_as": "stop_siri_id",
+            "label": s.name,
+            "lat": s.lat,
+            "lng": s.lng,
+        }
     if raw in store.stops_by_id:
         s = store.stops_by_id[raw]
-        return [s], {"query": location_query, "resolved_as": "stop_id", "label": s.name}
+        return [s], {
+            "query": location_query,
+            "resolved_as": "stop_id",
+            "label": s.name,
+            "lat": s.lat,
+            "lng": s.lng,
+        }
 
     # 3. Peatuse nime otsing (täpitähtedest sõltumatu, eelistades aktiivsete liinidega platvorme)
     raw_norm = normalize_text(raw)
@@ -303,6 +343,8 @@ async def _resolve_location_to_stops(
             "query": location_query,
             "resolved_as": "stop_name_exact",
             "label": chosen[0].name,
+            "lat": chosen[0].lat,
+            "lng": chosen[0].lng,
         }
 
     has_house_number = bool(re.search(r"\b\d+[a-zA-Z]?\b", raw))
@@ -314,6 +356,8 @@ async def _resolve_location_to_stops(
             "query": location_query,
             "resolved_as": "stop_name",
             "label": chosen[0].name,
+            "lat": chosen[0].lat,
+            "lng": chosen[0].lng,
         }
 
     # 4. Geokodeerimine Maa-ameti In-ADS kaudu (aadressid ja huvipunktid)
@@ -346,6 +390,8 @@ async def _resolve_location_to_stops(
             "query": location_query,
             "resolved_as": "stop_fallback",
             "label": chosen[0].name,
+            "lat": chosen[0].lat,
+            "lng": chosen[0].lng,
         }
 
     return [], {"query": location_query, "resolved_as": "not_found"}
@@ -421,9 +467,10 @@ async def get_stop_info(
 
 @server.tool(
     name="get_nearby_stops",
-    description="Leiab antud geograafilistele koordinaatidele (lat, lng) lähimad ühistranspordipeatused koos kaugusega meetrites.",
+    description="Leiab antud geograafilistele koordinaatidele (lat, lng) lähimad ühistranspordipeatused koos kaugusega meetrites ja kuvab need interaktiivsel kaardil.",
     annotations=SAFE_READ_ONLY_ANNOTATIONS,
-    meta=SAFE_TOOL_META,
+    meta=MAP_TOOL_META,
+    structured_output=True,
 )
 async def get_nearby_stops(
     lat: float,
@@ -458,10 +505,11 @@ async def get_nearby_stops(
     description=(
         "Otsib Eesti aadresse ja huvipunkte (nt 'Telliskivi 60a', 'Lennujaam', 'Pirita rand', 'Männiku tee 100') "
         "Maa-ameti ametliku In-ADS teenuse kaudu (Tallinna ja Harjumaa eelistusega) ning tagastab koordinaadid, "
-        "kaardilingi ja lähimad ühistranspordipeatused."
+        "kaardilingi ja lähimad ühistranspordipeatused (kuvatakse ka interaktiivsel kaardil)."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
-    meta=SAFE_TOOL_META,
+    meta=MAP_TOOL_META,
+    structured_output=True,
 )
 async def geocode_address(
     query: str,
@@ -496,6 +544,8 @@ async def geocode_address(
     )
     return {
         "query": query,
+        "radius_meters": safe_radius,
+        "nearby_stops_radius_m": safe_radius,
         "count": len(addresses),
         "addresses": [a.model_dump() for a in addresses],
         "nearby_stops": [s.model_dump() for s in nearby],
@@ -514,10 +564,11 @@ async def geocode_address(
         "(reaalajas kellaaeg, graafikuaeg, hälve, madalapõhjalisus). Seob iga väljumisega intelligentse "
         "algoritmiga (Matching V2.1: marsruudi peatuste ahel, liikumisvektor, teekonnapikkus) reaalselt läheneva "
         "sõiduki GPS-i, lisades 'map_url', 'vehicle_number', 'vehicle_stops_away', 'vehicle_current_stop', "
-        "'vehicle_next_stop', 'vehicle_status' ja 'vehicle_match_confidence'. Toetab ka aadressi sisestamist."
+        "'vehicle_next_stop', 'vehicle_status' ja 'vehicle_match_confidence' ning kuvab tulemused interaktiivsel kaardil. Toetab ka aadressi sisestamist."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
-    meta=SAFE_TOOL_META,
+    meta=MAP_TOOL_META,
+    structured_output=True,
 )
 async def get_departures(
     stop: str,
@@ -628,6 +679,7 @@ async def get_departures(
             dep["vehicle_next_stop"] = extra["next_stop"]
             dep["vehicle_lat"] = best_v.lat
             dep["vehicle_lng"] = best_v.lng
+            dep["vehicle_bearing_deg"] = best_v.bearing_deg
             dep["map_url"] = best_v.map_url
             dep["vehicle_status"] = v_status
             dep["vehicle_match_confidence"] = v_conf
@@ -640,6 +692,7 @@ async def get_departures(
             dep["vehicle_next_stop"] = None
             dep["vehicle_lat"] = None
             dep["vehicle_lng"] = None
+            dep["vehicle_bearing_deg"] = None
             dep["map_url"] = None
             dep["vehicle_status"] = v_status
             dep["vehicle_match_confidence"] = v_conf
@@ -649,6 +702,14 @@ async def get_departures(
         "platforms_queried": platforms_info,
         "departures_count": len(all_departures[:safe_limit]),
         "departures": all_departures[:safe_limit],
+        "_ui_query": {
+            "tool": "get_departures",
+            "args": {
+                "stop": stop,
+                **({"route_filter": route_filter} if route_filter else {}),
+                "limit": safe_limit,
+            },
+        },
     }
     if res_meta.get("resolved_as") == "address_inads" and res_meta.get("label"):
         resp["resolved_via_address"] = res_meta["label"]
@@ -802,10 +863,11 @@ async def list_routes(
     description=(
         "Tagastab konkreetse liini (nt buss nr 8, tramm T6, troll 81) täielikud detailid: mõlema suuna marsruudid, "
         "peatuste järjestatud nimekirja ning vaikimisi ka liinil hetkel reaalajas liikuvate sõidukite tervikpildi "
-        "(järjestatuna suundade kaupa koos hetkepeatuse, kiiruse, kaardilingi ja kokkujooksmise/bunching tuvastusega)."
+        "(järjestatuna suundade kaupa koos hetkepeatuse, kiiruse, kaardilingi, kokkujooksmise/bunching tuvastuse ja interaktiivse kaardiga)."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
-    meta=SAFE_TOOL_META,
+    meta=MAP_TOOL_META,
+    structured_output=True,
 )
 async def get_route_details(
     route_num: str,
@@ -846,6 +908,7 @@ async def get_route_details(
                     "current_stop_name": curr_stop,
                     "next_stop_name": next_stop,
                     "speed_kmh": v.speed_kmh,
+                    "bearing_deg": v.bearing_deg,
                     "low_floor": v.low_floor,
                     "lat": v.lat,
                     "lng": v.lng,
@@ -915,6 +978,10 @@ async def get_route_details(
         result["total_active_vehicles"] = total_active
         if unassigned_vehicles:
             result["unassigned_vehicles"] = unassigned_vehicles
+    result["_ui_query"] = {
+        "tool": "get_route_details",
+        "args": {"route_num": route.route_num, "include_live_vehicles": include_live_vehicles},
+    }
     return result
 
 
@@ -972,13 +1039,14 @@ async def find_direct_routes(
 @server.tool(
     name="plan_trip",
     description=(
-        "Planeerib ühistransporditeekonna kahe punkti vahel Tallinnas (0 või 1 ümberistumisega). "
+        "Planeerib ühistransporditeekonna kahe punkti vahel Tallinnas (0 või 1 ümberistumisega) ja kuvab marsruudi interaktiivsel kaardil. "
         "Sisendiks sobib peatuse nimi (ka täpitähtedeta), kood, aadress/huvipunkt (nt 'Telliskivi 60a', 'Lennujaam', "
         "'Pirita rand' Maa-ameti In-ADS kaudu) või koordinaadid ('59.4369, 24.7535'). "
         "Arvestab jalutuskäiku naaberplatvormide vahel, lisab sõiduaja minutites ja reaalajas SIRI järgmised väljumised."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
-    meta=SAFE_TOOL_META,
+    meta=MAP_TOOL_META,
+    structured_output=True,
 )
 async def plan_trip(
     origin: str,
@@ -1175,12 +1243,13 @@ async def plan_trip(
     name="get_vehicle_locations",
     description=(
         "Pärib Tallinna ühistranspordi sõidukite reaalajas GPS asukohad (koordinaadid, kiirus km/h, liikumissuund, "
-        "sihtkoht, garaažinumber, hetkepeatus 'current_stop_name', järgmine peatus 'next_stop_name' ja Google Maps 'map_url'). "
-        "Toetab filtreerimist liini, transpordiliigi, sihtkoha, garaažinumbri ning asukoha läheduse (peatuse või koordinaatide "
-        "ja valikulise raadiuse 'radius_meters') järgi, reastades lähimad sõidukid automaatselt ette."
+        "sihtkoht, garaažinumber, hetkepeatus 'current_stop_name', järgmine peatus 'next_stop_name' ja Google Maps 'map_url') "
+        "ning kuvab sõidukid interaktiivsel reaalajas kaardil. Toetab filtreerimist liini, transpordiliigi, sihtkoha, "
+        "garaažinumbri ning asukoha läheduse (peatuse või koordinaatide ja valikulise raadiuse 'radius_meters') järgi."
     ),
     annotations=SAFE_REALTIME_ANNOTATIONS,
-    meta=SAFE_TOOL_META,
+    meta=MAP_TOOL_META,
+    structured_output=True,
 )
 async def get_vehicle_locations(
     route_num: Optional[str] = None,
@@ -1288,6 +1357,23 @@ async def get_vehicle_locations(
         v_dict["next_stop_name"] = next_stop
         output_vehicles.append(v_dict)
 
+    ui_args: Dict[str, Any] = {"limit": safe_limit}
+    if route_num:
+        ui_args["route_num"] = route_num
+    if transport_type:
+        ui_args["transport_type"] = transport_type
+    if destination:
+        ui_args["destination"] = destination
+    if vehicle_number:
+        ui_args["vehicle_number"] = vehicle_number
+    if near_stop:
+        ui_args["near_stop"] = near_stop
+    elif near_lat is not None and near_lng is not None:
+        ui_args["near_lat"] = near_lat
+        ui_args["near_lng"] = near_lng
+    if safe_radius is not None:
+        ui_args["radius_meters"] = safe_radius
+
     return {
         "route_filter": route_num,
         "transport_type": transport_type,
@@ -1299,12 +1385,47 @@ async def get_vehicle_locations(
         "radius_meters": safe_radius,
         "count": len(output_vehicles),
         "vehicles": output_vehicles,
+        "_ui_query": {"tool": "get_vehicle_locations", "args": ui_args},
     }
 
 
 # ============================================================================
-# 5. MCP RESSURSID (RESOURCES)
+# 5. MCP RESSURSID (RESOURCES & MCP APP UI)
 # ============================================================================
+
+
+@server.resource(
+    MAP_APP_URI,
+    name="Tallinna Ühistranspordi kaart",
+    title="Tallinna Ühistranspordi reaalajas kaart",
+    description="Interaktiivne reaalajas ühistranspordikaart (MCP App UI) otse vestlusaknas kuvamiseks.",
+    mime_type=MAP_APP_MIME_TYPE,
+    meta=MAP_RESOURCE_META,
+)
+async def get_map_app_html() -> str:
+    """Tagastab iseseisva (single-file) MCP App HTML rakenduse interaktiivse kaardi jaoks (mtime vahemäluga)."""
+    global _map_html_cache
+    override = os.environ.get("TLNTRANSPORT_MAP_APP_HTML")
+    if override:
+        html_path = Path(override).resolve()
+        if html_path.suffix.lower() not in (".html", ".htm"):
+            raise ValueError("TLNTRANSPORT_MAP_APP_HTML peab viitama .html failile.")
+    else:
+        html_path = (STATIC_DIR / "map_app.html").resolve()
+
+    if not html_path.is_file():
+        raise FileNotFoundError("MCP App kaardifail puudub.")
+
+    stat = html_path.stat()
+    if stat.st_size > _MAX_MAP_HTML_BYTES:
+        raise ValueError("MCP App kaardifail ületab 1 MiB piirangu.")
+
+    if _map_html_cache[0] == html_path and _map_html_cache[1] == stat.st_mtime:
+        return _map_html_cache[2]
+
+    content = await asyncio.to_thread(html_path.read_text, "utf-8")
+    _map_html_cache = (html_path, stat.st_mtime, content)
+    return content
 
 
 @server.resource("tallinn://stops/summary")

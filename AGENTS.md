@@ -55,11 +55,15 @@
 │   ├── api.py               # Asünkroonne klient: transport.tallinn.ee (ETag + SIRI cache) ja Maa-ameti In-ADS geokodeerija
 │   ├── gtfs.py              # Tallinna GTFS SQLite sõiduplaanide andmeladu (pühad, ööliinid, lõigu sõiduajad; rongid välistatud)
 │   ├── store.py             # Mälupõhine andmeladu, täpitähtedeta otsing, 0-1 ümberistumisega planeerija ja Matching V2.1
-│   ├── server.py            # MCPServer: 11 tööriista, 4 ressurssi, 2 prompti, /health ja ikoonide otspunktid
-│   └── static/              # Bussiajad teemakohased staatilised ikoonid
+│   ├── server.py            # MCPServer: 11 tööriista, 5 ressurssi (sh MCP App UI kaart), 2 prompti, /health ja ikoonid
+│   ├── ui/                  # Interaktiivse MCP App kaardi lähtemall ja ehitusskript
+│   │   ├── map_app.template.html
+│   │   └── build_map_app.py
+│   └── static/              # Staatilised ikoonid ja kompileeritud iseseisev MCP App kaart
 │       ├── favicon.svg
 │       ├── icon-192.png
-│       └── icon-512.png
+│       ├── icon-512.png
+│       └── map_app.html     # Single-file MCP App UI (Leaflet 1.9.4 + @modelcontextprotocol/ext-apps 2.0.4)
 └── tests/                   # pytest testikomplekt
     ├── test_api.py
     ├── test_gtfs.py
@@ -110,8 +114,9 @@ Kõik tööriistad on varustatud MCP annotatsioonidega (`read_only_hint=True`, `
 | `plan_trip` | `origin: str`, `destination: str`, `max_transfers: int = 1`, `include_realtime: bool = True`, `limit: int = 5` | 0–1 ümberistumisega teekonnaplaneerija (peatused, aadressid/huvipunktid või `lat,lng`), jalutuskäigud naaberplatvormide vahel, GTFS sõiduajad ja reaalajas SIRI väljumised |
 | `get_vehicle_locations` | `route_num`, `transport_type`, `destination`, `vehicle_number`, `near_stop`, `near_lat`, `near_lng`, `radius_meters`, `limit = 100` | Reaalajas sõidukite GPS koos `map_url`, `current_stop_name`, `next_stop_name` ja valikulise raadiusfiltri (`radius_meters`) toega |
 
-### MCP Ressursid ja Promptid
-- **Ressursid**: `tallinn://stops/summary`, `tallinn://routes/summary`, `tallinn://fleet/status`, `tallinn://delays/summary` (reaalajas sõlmpeatuste graafikuseis ja suurimad hilinejad, 30s vahemäluga).
+### MCP Ressursid, MCP App UI ja Promptid
+- **MCP App UI ressurss**: `ui://tlntransport/map.html` (`text/html;profile=mcp-app`, iseseisev single-file HTML Leaflet 1.9.4 + `@modelcontextprotocol/ext-apps` 2.0.4 paketiga, CSP lubab ainult OpenStreetMap/CartoDB kaardipaane). Seotud inline-kaardina tööriistadega `get_departures`, `get_vehicle_locations`, `get_route_details`, `plan_trip`, `get_nearby_stops` ja `geocode_address` (`_meta.ui.resourceUri` + `structured_output=True`). Eraldi `/map` veebivaadet ei ole.
+- **Andmeressursid**: `tallinn://stops/summary`, `tallinn://routes/summary`, `tallinn://fleet/status`, `tallinn://delays/summary` (reaalajas sõlmpeatuste graafikuseis ja suurimad hilinejad, 30s vahemäluga).
 - **Promptid**: `commute_assistant(origin, destination)`, `catch_next_bus(stop_or_address, route_num)`.
 
 ---
@@ -128,4 +133,7 @@ cd /home/kristjan/Scripts/Tlntransport
 
 # 3. Verifitseerimine CLI kaudu
 .venv/bin/python -m tlntransport.server --help
+
+# 4. MCP App kaardifaili (static/map_app.html) uuesti ehitamine pärast malli muutmist
+.venv/bin/python -m tlntransport.ui.build_map_app
 ```

@@ -283,3 +283,96 @@ async def test_empty_inputs_and_per_stop_vehicle_matching(patched_server):
     matched_stops = {d["stop_name"]: d["vehicle_number"] for d in res["departures"]}
     assert matched_stops.get("Viru") is not None
     assert matched_stops.get("Hobujaama") is not None
+
+
+@pytest.mark.asyncio
+async def test_mcp_app_map_resource_and_tool_metadata(patched_server, monkeypatch):
+    # 1) Kontrolli, et ui://tlntransport/map.html on registreeritud korrektse MIME ja CSP-ga
+    resources = await patched_server.server.list_resources()
+    map_res = [r for r in resources if str(r.uri) == patched_server.MAP_APP_URI]
+    assert len(map_res) == 1
+    assert map_res[0].mime_type == "text/html;profile=mcp-app"
+    assert map_res[0].meta == patched_server.MAP_RESOURCE_META
+    csp_domains = map_res[0].meta["ui"]["csp"]["resourceDomains"]
+    assert "https://tile.openstreetmap.org" in csp_domains
+
+    # 2) Loe ressurss ja veendu: read_resource meta, <1 MiB, puuduvad välised skriptid/sourceMapid
+    read_items = list(await patched_server.server.read_resource(patched_server.MAP_APP_URI))
+    assert len(read_items) == 1
+    assert read_items[0].meta == patched_server.MAP_RESOURCE_META
+    html = read_items[0].content
+    assert isinstance(html, str)
+    assert len(html) > 50_000 and len(html.encode("utf-8")) < 1 * 1024 * 1024
+    assert read_items[0].mime_type == "text/html;profile=mcp-app"
+    assert "__LEAFLET_JS__" not in html
+    assert "__EXT_APPS_JS__" not in html
+    assert "sourceMappingURL" not in html
+    assert "app.onteardown" in html
+    assert "sanitizeExternalUrl" in html
+    assert "<script src=" not in html.lower()
+    assert "<link rel=\"stylesheet\" href=" not in html.lower()
+
+    # 3) Kontrolli, et täpselt 6 kaarditööriista viitavad ui://tlntransport/map.html ressursile
+    tools = await patched_server.server.list_tools()
+    ui_tools = {
+        t.name
+        for t in tools
+        if t.meta and isinstance(t.meta.get("ui"), dict) and t.meta["ui"].get("resourceUri") == patched_server.MAP_APP_URI
+    }
+    assert ui_tools == {
+        "get_departures",
+        "get_vehicle_locations",
+        "get_route_details",
+        "plan_trip",
+        "get_nearby_stops",
+        "geocode_address",
+    }
+
+    # 4) Kontrolli kõigi 6 kaarditööriista structured_content + uued väljad (lat/lng, radius_meters, bearing_deg)
+    plan_res = await patched_server.server.call_tool(
+        "plan_trip",
+        {"origin": "Uus-Sadama", "destination": "Vaike-Oismae", "max_transfers": 1, "include_realtime": True},
+    )
+    assert plan_res.structured_content is not None
+    plan_payload = plan_res.structured_content.get("result", plan_res.structured_content)
+    assert len(plan_payload["options"][0]["legs"][0]["path"]) >= 2
+    assert isinstance(plan_payload["origin"].get("lat"), float)
+    assert isinstance(plan_payload["destination"].get("lat"), float)
+
+    geo_res = await patched_server.server.call_tool(
+        "geocode_address",
+        {"query": "Telliskivi 60a", "nearby_stops_radius_m": 750},
+    )
+    geo_payload = geo_res.structured_content.get("result", geo_res.structured_content)
+    assert geo_payload["radius_meters"] == 750
+    assert geo_payload["nearby_stops_radius_m"] == 750
+
+    dep_res = await patched_server.server.call_tool("get_departures", {"stop": "Viru", "route_filter": "8"})
+    dep_payload = dep_res.structured_content.get("result", dep_res.structured_content)
+    assert dep_payload["_ui_query"]["tool"] == "get_departures"
+    assert "vehicle_bearing_deg" in dep_payload["departures"][0]
+
+    veh_res = await patched_server.server.call_tool("get_vehicle_locations", {"route_num": "8"})
+    veh_payload = veh_res.structured_content.get("result", veh_res.structured_content)
+    assert veh_payload["_ui_query"]["tool"] == "get_vehicle_locations"
+
+    route_res = await patched_server.server.call_tool("get_route_details", {"route_num": "8"})
+    route_payload = route_res.structured_content.get("result", route_res.structured_content)
+    assert route_payload["_ui_query"]["tool"] == "get_route_details"
+    ab = [d for d in route_payload["directions"] if d["direction_id"] == "a-b"][0]
+    assert "bearing_deg" in ab["active_vehicles"][0]
+
+    near_res = await patched_server.server.call_tool("get_nearby_stops", {"lat": 59.437, "lng": 24.7535})
+    assert near_res.structured_content is not None
+
+    # 5) Kontrolli TLNTRANSPORT_MAP_APP_HTML valideerimist (mitte-.html fail keelatakse)
+    monkeypatch.setenv("TLNTRANSPORT_MAP_APP_HTML", "/etc/passwd")
+    with pytest.raises(ValueError, match="\\.html"):
+        await patched_server.get_map_app_html()
+    monkeypatch.delenv("TLNTRANSPORT_MAP_APP_HTML")
+
+    # 6) Veendu, et ühtegi /map veebi-otspunkti EI OLE lisatud
+    app = patched_server.server.streamable_http_app(streamable_http_path="/mcp")
+    paths = {getattr(r, "path", "") for r in app.routes}
+    assert "/map" not in paths
+

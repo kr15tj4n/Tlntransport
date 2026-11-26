@@ -11,6 +11,7 @@ Tallinna ja Harjumaa ühistranspordi **Model Context Protocol (MCP)** server, mi
 - **0–1 ümberistumisega teekonnaplaneerija**: arvestab jalutuskäiku naaberplatvormide vahel, GTFS sõiduaegu ja reaalajas SIRI väljumisi.
 - **Täielikud GTFS sõiduplaanid**: tuleviku väljumised mis tahes kuupäevaks (sh riigipühad, nädalavahetused ja ööliinid) koos päeva esimese ja viimase väljumisega.
 - **Intelligentne sõidukite sidumine (Matching V2.1)**: seob reaalajas väljumisega läheneva sõiduki GPS-i, arvutades selle Google Mapsi kaardilingi, kauguse peatustes, hetkepeatuse ja järgmise peatuse.
+- **Interaktiivne kaart otse vestlusaknas (MCP App UI)**: kuvab väljumised, lähenevad sõidukid, liinimarsruudid, planeeritud teekonnad ja lähimad peatused reaalajas uueneval kaardil otse AI kliendi vestluses ilma eraldi brauserisakki avamata (toetab heledat ja tumedat teemat ning 10-sekundilist automaatvärskendust).
 
 ---
 
@@ -146,6 +147,7 @@ Pärib kõigi hetkel liinidel sõitvate Tallinna ühistranspordisõidukite reaal
 ## MCP ressursid ja promptid
 
 ### Ressursid
+- `ui://tlntransport/map.html` — interaktiivne reaalajas kaardi MCP App UI (kuvatakse automaatselt vestlusaknas tööriistade `get_departures`, `get_vehicle_locations`, `get_route_details`, `plan_trip`, `get_nearby_stops` ja `geocode_address` tulemuste juures).
 - `tallinn://stops/summary` — registreeritud peatuste ja aktiivsete SIRI koodide statistika.
 - `tallinn://routes/summary` — Tallinna bussi-, trammi- ja trolliliinide arvud.
 - `tallinn://fleet/status` — hetkel tänavatel liikuvate sõidukite arv transpordiliikide kaupa.

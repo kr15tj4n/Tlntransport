@@ -805,8 +805,8 @@ class TransportStore:
         to_ids = {s.id: s for s in to_stops}
 
         direct_options: List[Dict[str, Any]] = []
-        leg1_by_stop: Dict[str, List[Tuple[Route, RouteDirection, Stop, Stop, int]]] = {}
-        leg2_by_stop: Dict[str, List[Tuple[Route, RouteDirection, Stop, Stop, int]]] = {}
+        leg1_by_stop: Dict[str, List[Tuple[Route, RouteDirection, Stop, Stop, int, int, int]]] = {}
+        leg2_by_stop: Dict[str, List[Tuple[Route, RouteDirection, Stop, Stop, int, int, int]]] = {}
 
         for route in self.routes_list:
             for direction in route.directions:
@@ -819,7 +819,7 @@ class TransportStore:
 
                 # 0 ümberistumist (optimeeri peatuste arvu + jalutuskäigu koguskoor)
                 if f_positions and t_positions:
-                    best_direct: Optional[Tuple[float, int, Stop, Stop]] = None
+                    best_direct: Optional[Tuple[float, int, int, int, Stop, Stop]] = None
                     for fi, f_stop in f_positions:
                         for ti, t_stop in t_positions:
                             if fi < ti:
@@ -827,9 +827,9 @@ class TransportStore:
                                 w = (f_stop.distance_m or 0) + (t_stop.distance_m or 0)
                                 d_score = sc * 2.0 + w / 70.0
                                 if best_direct is None or d_score < best_direct[0]:
-                                    best_direct = (d_score, sc, f_stop, t_stop)
+                                    best_direct = (d_score, sc, fi, ti, f_stop, t_stop)
                     if best_direct is not None:
-                        d_score, sc, f_stop, t_stop = best_direct
+                        d_score, sc, best_fi, best_ti, f_stop, t_stop = best_direct
                         walk_start = f_stop.distance_m or 0
                         walk_end = t_stop.distance_m or 0
                         direct_options.append(
@@ -851,6 +851,7 @@ class TransportStore:
                                         "to_stop_name": t_stop.name,
                                         "to_walk_m": walk_end,
                                         "stops_between": sc,
+                                        "_stop_ids": stops_seq[best_fi : best_ti + 1],
                                     }
                                 ],
                             }
@@ -867,16 +868,16 @@ class TransportStore:
                             mid_stop = self.stops_by_id.get(mid_id)
                             if not mid_stop:
                                 continue
-                            best_f: Optional[Tuple[float, Stop, int]] = None
+                            best_f: Optional[Tuple[float, int, Stop, int]] = None
                             for fi, f_stop in f_positions:
                                 if fi < mid_i:
                                     sc1 = mid_i - fi
                                     cost1 = sc1 * 2.0 + (f_stop.distance_m or 0) / 70.0
                                     if best_f is None or cost1 < best_f[0]:
-                                        best_f = (cost1, f_stop, sc1)
+                                        best_f = (cost1, fi, f_stop, sc1)
                             if best_f is not None:
                                 leg1_by_stop.setdefault(mid_id, []).append(
-                                    (route, direction, best_f[1], mid_stop, best_f[2])
+                                    (route, direction, best_f[2], mid_stop, best_f[3], best_f[1], mid_i)
                                 )
 
                     # 2. etapp: vali igale pealeminekupeatusele parim mahaminekupeatus (arvestades jalutuskaugust!)
@@ -889,16 +890,16 @@ class TransportStore:
                             b_stop = self.stops_by_id.get(b_id)
                             if not b_stop:
                                 continue
-                            best_t: Optional[Tuple[float, Stop, int]] = None
+                            best_t: Optional[Tuple[float, int, Stop, int]] = None
                             for ti, t_stop in t_positions:
                                 if b_i < ti:
                                     sc2 = ti - b_i
                                     cost2 = sc2 * 2.0 + (t_stop.distance_m or 0) / 70.0
                                     if best_t is None or cost2 < best_t[0]:
-                                        best_t = (cost2, t_stop, sc2)
+                                        best_t = (cost2, ti, t_stop, sc2)
                             if best_t is not None:
                                 leg2_by_stop.setdefault(b_id, []).append(
-                                    (route, direction, b_stop, best_t[1], best_t[2])
+                                    (route, direction, b_stop, best_t[2], best_t[3], b_i, best_t[1])
                                 )
 
         transfer_options: List[Dict[str, Any]] = []
@@ -960,9 +961,9 @@ class TransportStore:
                 if not candidate_board_ids:
                     continue
 
-                for r1, d1, f_stop, m_stop, sc1 in leg1_list:
+                for r1, d1, f_stop, m_stop, sc1, fi1, mid_i1 in leg1_list:
                     for b_id, transfer_walk_m in candidate_board_ids.items():
-                        for r2, d2, b_stop, t_stop, sc2 in leg2_by_stop[b_id]:
+                        for r2, d2, b_stop, t_stop, sc2, bi2, ti2 in leg2_by_stop[b_id]:
                             if r1.route_num == r2.route_num and r1.transport_type == r2.transport_type:
                                 continue
 
@@ -1004,6 +1005,7 @@ class TransportStore:
                                         "to_stop_id": m_stop.id,
                                         "to_stop_name": m_stop.name,
                                         "stops_between": sc1,
+                                        "_stop_ids": d1.stops[fi1 : mid_i1 + 1],
                                     },
                                     {
                                         "route_num": r2.route_num,
@@ -1017,6 +1019,7 @@ class TransportStore:
                                         "to_stop_name": t_stop.name,
                                         "to_walk_m": walk_end,
                                         "stops_between": sc2,
+                                        "_stop_ids": d2.stops[bi2 : ti2 + 1],
                                     },
                                 ],
                             }
@@ -1032,7 +1035,20 @@ class TransportStore:
 
         combined = list(best_direct_by_route.values()) + transfer_options
         combined.sort(key=lambda x: (x["score"], x["transfers"], x["total_stops"]))
-        return combined[:limit]
+        selected = combined[:limit]
+
+        # Teisenda valitud etappide peatused kompaktseks koordinaatide teekonnaks (MCP App kaardi jaoks)
+        for opt in selected:
+            for leg in opt["legs"]:
+                stop_ids = leg.pop("_stop_ids", [])
+                path: List[List[float]] = []
+                for sid in stop_ids:
+                    s_obj = self.stops_by_id.get(sid)
+                    if s_obj:
+                        path.append([round(s_obj.lat, 5), round(s_obj.lng, 5)])
+                leg["path"] = path
+
+        return selected
 
     def find_matching_vehicle(
         self,
