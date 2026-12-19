@@ -59,6 +59,7 @@
     │   ├── map_app.template.html
     │   └── build_map_app.py
     └── static/              # Staatilised ikoonid ja kompileeritud iseseisev MCP App kaart
+        ├── favicon.ico
         ├── favicon.svg
         ├── icon-192.png
         ├── icon-512.png
@@ -73,9 +74,12 @@
 | :--- | :--- | :--- |
 | `/mcp` | `POST` | Ametlik MCP Streamable HTTP protokoll AI klientidele |
 | `/health` & `/` | `GET` | Tervisekontrolli otspunkt (käivitab taustal andmelao ja GTFS soojendamise, raporteerib `store_ready` ja `gtfs_ready`) |
-| `/favicon.svg` | `GET` | Bussiajad SVG ikoon |
-| `/icon-192.png` & `/icon.png` | `GET` | Bussiajad 192x192 PNG ikoon |
-| `/icon-512.png` | `GET` | Bussiajad 512x512 PNG ikoon |
+| `/favicon.ico` | `GET` | Bussiajad mitmesuuruseline ICO favikon (16/32/48px, `Cache-Control: public, max-age=86400`) |
+| `/favicon.svg` | `GET` | Bussiajad SVG ikoon (`Cache-Control: public, max-age=86400`) |
+| `/icon-192.png`, `/icon.png` & `/apple-touch-icon.png` | `GET` | Bussiajad 192x192 PNG ikoon (`Cache-Control: public, max-age=86400`) |
+| `/icon-512.png` | `GET` | Bussiajad 512x512 PNG ikoon (`Cache-Control: public, max-age=86400`) |
+
+> **Märkus ikoonide kohta**: `serverInfo.icons` ja `website_url` kasutavad absoluutseid `https://` URL-e (määratakse valideeritud keskkonnamuutujast `PUBLIC_BASE_URL` või `RAILWAY_PUBLIC_DOMAIN`, vaikimisi `https://tlntransport.up.railway.app`). PNG ikoon (`icon-192.png`) on nimekirjas esimesena, et tagada maksimaalne ühilduvus MCP klientidega (nt Gemini Custom Apps).
 
 ---
 

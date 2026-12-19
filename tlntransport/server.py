@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
@@ -85,6 +86,40 @@ MAP_TOOL_META = {
     "ui/resourceUri": MAP_APP_URI,
 }
 
+_DEFAULT_PUBLIC_BASE_URL = "https://tlntransport.up.railway.app"
+
+
+def _get_public_base_url() -> str:
+    explicit = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if explicit:
+        parsed = urlparse(explicit)
+        if parsed.scheme in ("http", "https") and parsed.netloc and " " not in explicit:
+            return f"{parsed.scheme}://{parsed.netloc}{parsed.path.rstrip('/')}"
+        logger.warning(
+            "Vigane PUBLIC_BASE_URL=%r (oodatud http(s)://host), kasutan varuväärtust.",
+            explicit,
+        )
+
+    railway_domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip().strip("/")
+    if railway_domain:
+        candidate = (
+            railway_domain
+            if railway_domain.startswith(("http://", "https://"))
+            else f"https://{railway_domain}"
+        )
+        parsed = urlparse(candidate)
+        if parsed.scheme in ("http", "https") and parsed.netloc and " " not in candidate:
+            return f"{parsed.scheme}://{parsed.netloc}{parsed.path.rstrip('/')}"
+        logger.warning(
+            "Vigane RAILWAY_PUBLIC_DOMAIN=%r, kasutan vaikimisi URL-i.",
+            railway_domain,
+        )
+
+    return _DEFAULT_PUBLIC_BASE_URL
+
+
+PUBLIC_BASE_URL = _get_public_base_url()
+
 server = MCPServer(
     name="tlntransport",
     title="Tallinna Ühistransport",
@@ -92,6 +127,7 @@ server = MCPServer(
         "Tallinna ühistranspordi MCP server: peatused, aadressiotsing (Maa-ameti In-ADS), liinid, "
         "ümberistumisega teekonnaplaneerija, GTFS sõiduplaanid, SIRI reaalajas väljumised ja sõidukite GPS asukohad."
     ),
+    website_url=PUBLIC_BASE_URL,
     instructions=(
         "Tallinna ühistranspordi MCP server pakub reaalajas teavet peatuste, liinide, saabumisaegade, "
         "tulevaste sõiduplaanide, teekonnaplaneerimise ja sõidukite asukohtade kohta. "
@@ -108,9 +144,9 @@ server = MCPServer(
     ),
     version=__version__,
     icons=[
-        Icon(src="/favicon.svg", mime_type="image/svg+xml"),
-        Icon(src="/icon-192.png", mime_type="image/png", sizes=["192x192"]),
-        Icon(src="/icon-512.png", mime_type="image/png", sizes=["512x512"]),
+        Icon(src=f"{PUBLIC_BASE_URL}/icon-192.png", mime_type="image/png", sizes=["192x192"]),
+        Icon(src=f"{PUBLIC_BASE_URL}/icon-512.png", mime_type="image/png", sizes=["512x512"]),
+        Icon(src=f"{PUBLIC_BASE_URL}/favicon.svg", mime_type="image/svg+xml", sizes=["any"]),
     ],
 )
 
@@ -162,39 +198,47 @@ async def health_check(request: Request) -> JSONResponse:
             "version": __version__,
             "protocol": "mcp",
             "endpoint": "/mcp",
-            "icon": "/favicon.svg",
+            "icon": f"{PUBLIC_BASE_URL}/icon-192.png",
             "store_ready": store._initialized,
             "gtfs_ready": gtfs_store.is_ready,
         }
     )
 
 
+_ICON_CACHE_HEADERS = {"Cache-Control": "public, max-age=86400"}
+
+
+def _serve_icon(filename: str, media_type: str) -> Response:
+    icon_path = STATIC_DIR / filename
+    if icon_path.is_file():
+        return FileResponse(icon_path, media_type=media_type, headers=_ICON_CACHE_HEADERS)
+    return Response(status_code=404)
+
+
+@server.custom_route("/favicon.ico", methods=["GET"])
+async def get_favicon_ico(request: Request) -> Response:
+    """Tagastab Bussiajad mitmesuuruselise ICO favikoni (16/32/48px)."""
+    return _serve_icon("favicon.ico", "image/x-icon")
+
+
 @server.custom_route("/favicon.svg", methods=["GET"])
 async def get_favicon(request: Request) -> Response:
     """Tagastab Bussiajad projektist pärit ametliku vektorkujul bussi ikooni."""
-    svg_path = STATIC_DIR / "favicon.svg"
-    if svg_path.exists():
-        return FileResponse(svg_path, media_type="image/svg+xml")
-    return Response(status_code=404)
+    return _serve_icon("favicon.svg", "image/svg+xml")
 
 
 @server.custom_route("/icon-512.png", methods=["GET"])
 async def get_icon_512_png(request: Request) -> Response:
     """Tagastab Bussiajad 512x512 PNG ikooni."""
-    png_path = STATIC_DIR / "icon-512.png"
-    if png_path.exists():
-        return FileResponse(png_path, media_type="image/png")
-    return Response(status_code=404)
+    return _serve_icon("icon-512.png", "image/png")
 
 
 @server.custom_route("/icon-192.png", methods=["GET"])
 @server.custom_route("/icon.png", methods=["GET"])
+@server.custom_route("/apple-touch-icon.png", methods=["GET"])
 async def get_icon_png(request: Request) -> Response:
     """Tagastab Bussiajad PNG ikooni."""
-    png_path = STATIC_DIR / "icon-192.png"
-    if png_path.exists():
-        return FileResponse(png_path, media_type="image/png")
-    return Response(status_code=404)
+    return _serve_icon("icon-192.png", "image/png")
 
 
 async def _ensure_store() -> None:
