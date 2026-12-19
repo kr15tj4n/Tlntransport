@@ -1,6 +1,6 @@
 # tlntransport
 
-Tallinna ja Harjumaa ühistranspordi **Model Context Protocol (MCP)** server, mis annab AI assistentidele reaalajas ligipääsu peatustele, aadressiotsingule, liinidele, ümberistumisega teekonnaplaneerimisele, GTFS sõiduplaanidele, SIRI väljumisaegadele, graafikuhälvetele ja sõidukite GPS asukohtadele. *(Elroni rongid on teadlikult välja jäetud.)*
+Tallinna ja Harjumaa ühistranspordi **Model Context Protocol (MCP)** server, mis annab AI assistentidele reaalajas ligipääsu peatustele, aadressiotsingule, liinidele, ümberistumisega teekonnaplaneerimisele, GTFS sõiduplaanidele, SIRI väljumisaegadele, graafikuhälvetele ja sõidukite GPS asukohtadele.
 
 ---
 

@@ -7,7 +7,7 @@
 
 ## 1. Projekti Eesmärk ja Arhitektuuripõhimõtted
 
-- **Põhieesmärk**: Pakkuda tehisintellekti mudelitele reaalajas Model Context Protocol (MCP) liidest Tallinna ja Harjumaa ühistranspordisüsteemile (peatused, aadressiotsing, marsruudid, ümberistumisega teekonnaplaneerija, GTFS sõiduplaanid, SIRI reaalajas väljumisajad, graafikuhälbed, sõidukite GPS-laevastik ja kaardilingid). Elroni rongid on teadlikult välja jäetud.
+- **Põhieesmärk**: Pakkuda tehisintellekti mudelitele reaalajas Model Context Protocol (MCP) liidest Tallinna ja Harjumaa ühistranspordisüsteemile (peatused, aadressiotsing, marsruudid, ümberistumisega teekonnaplaneerija, GTFS sõiduplaanid, SIRI reaalajas väljumisajad, graafikuhälbed, sõidukite GPS-laevastik ja kaardilingid).
 - **Arhitektuuripõhimõtted**:
   - **Mitteblokeeriv asünkroonsus ja vastupidavus**: Kõik võrgupäringud tehakse `httpx.AsyncClient` abil koos ajalõppude, `ETag` / `If-Modified-Since` toe, kettavahemälu fallbacki, lühiajalise SIRI vahemälu (8s per `siri_id`) ja `asyncio.Semaphore(8)` piiranguga. Serveri sulgumisel vabastatakse ressursid puhtalt.
   - **Mälupõhine indekseerimine + SQLite GTFS**: Staatilised `stops.txt` ja `routes.txt` laaditakse mällu ning värskendatakse 24h järel aatomilise olekuasendusega. Tallinna `gtfs.zip` indekseeritakse taustalõimes mälusäästlikku SQLite andmebaasi (`TLNTRANSPORT_CACHE_DIR`, vaikimisi `/tmp/tlntransport_cache/gtfs_tallinn.sqlite`). Eraldatud lukud (`_static_lock`, `_gps_lock`, GTFS lukk) välistavad blokeerimise.

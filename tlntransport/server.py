@@ -219,10 +219,6 @@ def _render_landing_html() -> str:
         if verification
         else ""
     )
-    store_cls = "ok" if store._initialized else "wait"
-    store_lbl = "Andmeladu valmis" if store._initialized else "Andmeladu laadib"
-    gtfs_cls = "ok" if gtfs_store.is_ready else "wait"
-    gtfs_lbl = "GTFS valmis" if gtfs_store.is_ready else "GTFS laadib"
 
     return f"""<!doctype html>
 <html lang="et">
@@ -299,25 +295,6 @@ def _render_landing_html() -> str:
       font-size: 0.9rem;
       margin-top: 2px;
     }}
-    .pills {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin: 16px 0;
-    }}
-    .pill {{
-      font-size: 0.8rem;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--code-bg);
-      color: var(--muted);
-    }}
-    .pill.ok {{
-      background: var(--accent-soft);
-      color: var(--text);
-      border-color: var(--accent);
-    }}
     .endpoint {{
       margin: 18px 0;
       padding: 12px 14px;
@@ -368,12 +345,7 @@ def _render_landing_html() -> str:
         <div class="sub"><code>tlntransport</code> · MCP server v{version}</div>
       </div>
     </header>
-    <p>Tallinna ja Harjumaa ühistranspordi <strong>Model Context Protocol (MCP)</strong> server AI assistentidele. Kõik tööriistad on ainult lugemiseks (<code>read-only</code>).</p>
-    <div class="pills">
-      <span class="pill ok">Streamable HTTP</span>
-      <span class="pill {store_cls}">{store_lbl}</span>
-      <span class="pill {gtfs_cls}">{gtfs_lbl}</span>
-    </div>
+    <p>Tallinna ja Harjumaa ühistranspordi <strong>Model Context Protocol (MCP)</strong> server AI assistentidele.</p>
     <div class="endpoint">
       <strong>MCP otspunkt (POST)</strong>
       {mcp_url}
@@ -385,7 +357,7 @@ def _render_landing_html() -> str:
       <li>Liinide marsruudid, sõidukite GPS asukohad ja interaktiivne MCP App kaart</li>
     </ul>
     <footer>
-      <span>Elroni rongid on välja jäetud</span>
+      <span>Tallinna ja Harjumaa ühistransport</span>
       <a href="/health">/health (JSON)</a>
     </footer>
   </main>
