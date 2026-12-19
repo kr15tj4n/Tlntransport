@@ -73,7 +73,7 @@
 | Otspunkt | Meetod | Kirjeldus |
 | :--- | :--- | :--- |
 | `/mcp` | `POST` | Ametlik MCP Streamable HTTP protokoll AI klientidele |
-| `/` | `GET` | Kerge HTML infoleht (`<link rel="icon">` + valikuline `GOOGLE_SITE_VERIFICATION`) `Accept: text/html` korral; muul juhul JSON tervisekontroll |
+| `/` | `GET` | Kerge HTML infoleht (`<link rel="icon">` + valikuline `GOOGLE_SITE_VERIFICATION`) vaikimisi (sh `Accept: */*`); JSON ainult explicit `Accept: application/json` korral |
 | `/health` | `GET` | Tervisekontrolli JSON otspunkt (käivitab taustal andmelao ja GTFS soojendamise, raporteerib `store_ready` ja `gtfs_ready`) |
 | `/robots.txt` | `GET` | Lubab otsingurobotitele ligipääsu avalehele ja ikoonidele (`Cache-Control: public, max-age=86400`) |
 | `/favicon.ico` | `GET` | Bussiajad mitmesuuruseline ICO favikon (16/32/48px, `Cache-Control: public, max-age=86400`) |

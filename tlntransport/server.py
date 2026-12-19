@@ -368,12 +368,12 @@ def _render_landing_html() -> str:
 
 @server.custom_route("/", methods=["GET"])
 async def index_page(request: Request) -> Response:
-    """Tagastab brauserile kerge HTML infolehe (<link rel="icon"> siltidega), muudele klientidele JSON-i."""
+    """Tagastab vaikimisi kerge HTML infolehe (<link rel="icon"> + verification meta); JSON ainult explicit Accept: application/json korral."""
     _maybe_schedule_background_init()
     accept = request.headers.get("accept", "").lower()
-    if "text/html" in accept:
-        return HTMLResponse(_render_landing_html(), headers={"Cache-Control": "public, max-age=300"})
-    return JSONResponse(_health_payload())
+    if "application/json" in accept and "text/html" not in accept:
+        return JSONResponse(_health_payload())
+    return HTMLResponse(_render_landing_html(), headers={"Cache-Control": "public, max-age=300"})
 
 
 @server.custom_route("/health", methods=["GET"])
