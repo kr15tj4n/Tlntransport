@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import html
 import logging
 import math
 import os
@@ -14,7 +15,13 @@ from urllib.parse import urlparse
 
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+)
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon, ToolAnnotations
@@ -179,10 +186,7 @@ async def _safe_background_init() -> None:
         logger.warning("Taustal GTFS laadimine ebaõnnestus (laetakse esimesel päringul): %s", exc)
 
 
-@server.custom_route("/", methods=["GET"])
-@server.custom_route("/health", methods=["GET"])
-async def health_check(request: Request) -> JSONResponse:
-    """Tervisekontrolli otspunkt pilveteenuse (Railway) monitooringu tarbeks."""
+def _maybe_schedule_background_init() -> None:
     now = time.monotonic()
     needs_store = not store._initialized
     needs_gtfs = (not gtfs_store.is_ready) and (
@@ -191,17 +195,228 @@ async def health_check(request: Request) -> JSONResponse:
     if (needs_store or needs_gtfs) and (store._init_task is None or store._init_task.done()):
         store._init_task = asyncio.create_task(_safe_background_init())
 
-    return JSONResponse(
-        {
-            "status": "ok",
-            "service": "tlntransport",
-            "version": __version__,
-            "protocol": "mcp",
-            "endpoint": "/mcp",
-            "icon": f"{PUBLIC_BASE_URL}/icon-192.png",
-            "store_ready": store._initialized,
-            "gtfs_ready": gtfs_store.is_ready,
-        }
+
+def _health_payload() -> Dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "tlntransport",
+        "version": __version__,
+        "protocol": "mcp",
+        "endpoint": "/mcp",
+        "icon": f"{PUBLIC_BASE_URL}/icon-192.png",
+        "store_ready": store._initialized,
+        "gtfs_ready": gtfs_store.is_ready,
+    }
+
+
+def _render_landing_html() -> str:
+    base_url = html.escape(PUBLIC_BASE_URL, quote=True)
+    mcp_url = html.escape(f"{PUBLIC_BASE_URL}/mcp", quote=True)
+    version = html.escape(__version__, quote=True)
+    verification = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+    meta_verify = (
+        f'\n  <meta name="google-site-verification" content="{html.escape(verification, quote=True)}">'
+        if verification
+        else ""
+    )
+    store_cls = "ok" if store._initialized else "wait"
+    store_lbl = "Andmeladu valmis" if store._initialized else "Andmeladu laadib"
+    gtfs_cls = "ok" if gtfs_store.is_ready else "wait"
+    gtfs_lbl = "GTFS valmis" if gtfs_store.is_ready else "GTFS laadib"
+
+    return f"""<!doctype html>
+<html lang="et">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tallinna Ühistransport — MCP server</title>
+  <meta name="description" content="Tallinna ja Harjumaa ühistranspordi Model Context Protocol (MCP) server: peatused, aadressiotsing, teekonnaplaneerija, GTFS sõiduplaanid, reaalajas väljumised ja sõidukite GPS.">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="canonical" href="{base_url}/">{meta_verify}
+  <style>
+    :root {{
+      --bg: #f4f7f6;
+      --card: #ffffff;
+      --text: #0e1513;
+      --muted: #4b5c57;
+      --border: #dce4e1;
+      --accent: #00b894;
+      --accent-soft: #e0f7f2;
+      --code-bg: #f0f4f3;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{
+        --bg: #0e1513;
+        --card: #16211e;
+        --text: #edf4f2;
+        --muted: #9eb0aa;
+        --border: #263632;
+        --accent: #00e0b3;
+        --accent-soft: #10332b;
+        --code-bg: #0b110f;
+      }}
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      padding: 32px 16px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }}
+    main {{
+      max-width: 680px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+    }}
+    header {{
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 16px;
+    }}
+    header img {{
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      flex-shrink: 0;
+    }}
+    h1 {{
+      margin: 0;
+      font-size: 1.35rem;
+      line-height: 1.2;
+    }}
+    .sub {{
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 2px;
+    }}
+    .pills {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 16px 0;
+    }}
+    .pill {{
+      font-size: 0.8rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--code-bg);
+      color: var(--muted);
+    }}
+    .pill.ok {{
+      background: var(--accent-soft);
+      color: var(--text);
+      border-color: var(--accent);
+    }}
+    .endpoint {{
+      margin: 18px 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.9rem;
+      word-break: break-all;
+    }}
+    .endpoint strong {{
+      display: block;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }}
+    ul {{
+      margin: 10px 0 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 0.93rem;
+    }}
+    li {{ margin-bottom: 4px; }}
+    footer {{
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }}
+    a {{ color: var(--accent); text-decoration: none; }}
+    a:hover {{ text-decoration: underline; }}
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="/icon-192.png" alt="Tallinna Ühistransport ikoon" width="48" height="48">
+      <div>
+        <h1>Tallinna Ühistransport</h1>
+        <div class="sub"><code>tlntransport</code> · MCP server v{version}</div>
+      </div>
+    </header>
+    <p>Tallinna ja Harjumaa ühistranspordi <strong>Model Context Protocol (MCP)</strong> server AI assistentidele. Kõik tööriistad on ainult lugemiseks (<code>read-only</code>).</p>
+    <div class="pills">
+      <span class="pill ok">Streamable HTTP</span>
+      <span class="pill {store_cls}">{store_lbl}</span>
+      <span class="pill {gtfs_cls}">{gtfs_lbl}</span>
+    </div>
+    <div class="endpoint">
+      <strong>MCP otspunkt (POST)</strong>
+      {mcp_url}
+    </div>
+    <ul>
+      <li>Peatuste ja aadresside otsing (täpitähtedest sõltumatu, Maa-ameti In-ADS)</li>
+      <li>Reaalajas SIRI väljumised koos läheneva sõiduki GPS-i ja kaugusega peatustes</li>
+      <li>0–1 ümberistumisega teekonnaplaneerija ja GTFS sõiduplaanid (sh pühad ja ööliinid)</li>
+      <li>Liinide marsruudid, sõidukite GPS asukohad ja interaktiivne MCP App kaart</li>
+    </ul>
+    <footer>
+      <span>Elroni rongid on välja jäetud</span>
+      <a href="/health">/health (JSON)</a>
+    </footer>
+  </main>
+</body>
+</html>
+"""
+
+
+@server.custom_route("/", methods=["GET"])
+async def index_page(request: Request) -> Response:
+    """Tagastab brauserile kerge HTML infolehe (<link rel="icon"> siltidega), muudele klientidele JSON-i."""
+    _maybe_schedule_background_init()
+    accept = request.headers.get("accept", "").lower()
+    if "text/html" in accept:
+        return HTMLResponse(_render_landing_html(), headers={"Cache-Control": "public, max-age=300"})
+    return JSONResponse(_health_payload())
+
+
+@server.custom_route("/health", methods=["GET"])
+async def health_check(request: Request) -> JSONResponse:
+    """Tervisekontrolli otspunkt pilveteenuse (Railway) monitooringu tarbeks."""
+    _maybe_schedule_background_init()
+    return JSONResponse(_health_payload())
+
+
+@server.custom_route("/robots.txt", methods=["GET"])
+async def get_robots_txt(request: Request) -> PlainTextResponse:
+    """Lubab otsingurobotitele ligipääsu avalehele ja faviconidele."""
+    return PlainTextResponse(
+        "User-agent: *\nAllow: /\n",
+        headers={"Cache-Control": "public, max-age=86400"},
     )
 
 
