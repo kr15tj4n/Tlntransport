@@ -385,9 +385,28 @@ async def health_check(request: Request) -> JSONResponse:
 
 @server.custom_route("/robots.txt", methods=["GET"])
 async def get_robots_txt(request: Request) -> PlainTextResponse:
-    """Lubab otsingurobotitele ligipääsu avalehele ja faviconidele."""
+    """Lubab otsingurobotitele ligipääsu avalehele ja faviconidele ning viitab sitemap.xml failile."""
     return PlainTextResponse(
-        "User-agent: *\nAllow: /\n",
+        f"User-agent: *\nAllow: /\nSitemap: {PUBLIC_BASE_URL}/sitemap.xml\n",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@server.custom_route("/sitemap.xml", methods=["GET"])
+async def get_sitemap_xml(request: Request) -> Response:
+    """Tagastab minimaalse XML sisukaardi Google Search Console'i ja otsingurobotite jaoks."""
+    loc = html.escape(f"{PUBLIC_BASE_URL}/", quote=False)
+    xml_body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        "  <url>\n"
+        f"    <loc>{loc}</loc>\n"
+        "  </url>\n"
+        "</urlset>\n"
+    )
+    return Response(
+        xml_body,
+        media_type="application/xml",
         headers={"Cache-Control": "public, max-age=86400"},
     )
 

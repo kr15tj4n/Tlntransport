@@ -75,7 +75,8 @@
 | `/mcp` | `POST` | Ametlik MCP Streamable HTTP protokoll AI klientidele |
 | `/` | `GET` | Kerge HTML infoleht (`<link rel="icon">` + valikuline `GOOGLE_SITE_VERIFICATION`) vaikimisi (sh `Accept: */*`); JSON ainult explicit `Accept: application/json` korral |
 | `/health` | `GET` | Tervisekontrolli JSON otspunkt (käivitab taustal andmelao ja GTFS soojendamise, raporteerib `store_ready` ja `gtfs_ready`) |
-| `/robots.txt` | `GET` | Lubab otsingurobotitele ligipääsu avalehele ja ikoonidele (`Cache-Control: public, max-age=86400`) |
+| `/robots.txt` | `GET` | Lubab otsingurobotitele ligipääsu avalehele ja ikoonidele ning viitab `/sitemap.xml` failile (`Cache-Control: public, max-age=86400`) |
+| `/sitemap.xml` | `GET` | Minimaalne XML sisukaart avalehe URL-iga Google Search Console'i jaoks (`Cache-Control: public, max-age=86400`) |
 | `/favicon.ico` | `GET` | Bussiajad mitmesuuruseline ICO favikon (16/32/48px, `Cache-Control: public, max-age=86400`) |
 | `/favicon.svg` | `GET` | Bussiajad SVG ikoon (`Cache-Control: public, max-age=86400`) |
 | `/icon-192.png`, `/icon.png` & `/apple-touch-icon.png` | `GET` | Bussiajad 192x192 PNG ikoon (`Cache-Control: public, max-age=86400`) |
