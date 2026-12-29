@@ -48,22 +48,18 @@
 ├── README.md                # Inimesele suunatud kiirjuhend
 ├── AGENTS.md                # See tehniline spetsifikatsioon ja agentide juhend
 ├── railway.toml             # Railway seadistusfail (Railpack builder, healthcheck /health)
-└── tlntransport/
-    ├── __init__.py          # Paketi versiooniinfo (0.2.0)
-    ├── models.py            # Pydantic andmemudelid (Stop, Route, Departure, VehicleLocation, GeocodedAddress, ScheduledDeparture)
-    ├── api.py               # Asünkroonne klient: transport.tallinn.ee (ETag + SIRI cache) ja Maa-ameti In-ADS geokodeerija
-    ├── gtfs.py              # Tallinna GTFS SQLite sõiduplaanide andmeladu (pühad, ööliinid, lõigu sõiduajad; rongid välistatud)
-    ├── store.py             # Mälupõhine andmeladu, täpitähtedeta otsing, 0-1 ümberistumisega planeerija ja Matching V2.1
-    ├── server.py            # MCPServer: 11 tööriista, 5 ressurssi (sh MCP App UI kaart), 2 prompti, /health ja ikoonid
-    ├── ui/                  # Interaktiivse MCP App kaardi lähtemall ja ehitusskript
-    │   ├── map_app.template.html
-    │   └── build_map_app.py
-    └── static/              # Staatilised ikoonid ja kompileeritud iseseisev MCP App kaart
-        ├── favicon.ico
-        ├── favicon.svg
-        ├── icon-192.png
-        ├── icon-512.png
-        └── map_app.html     # Single-file MCP App UI (Leaflet 1.9.4 + @modelcontextprotocol/ext-apps 2.0.4)
+├── models.py                # Pydantic andmemudelid ja paketi versioon (0.2.0)
+├── api.py                   # Asünkroonne klient: transport.tallinn.ee (ETag + SIRI cache) ja Maa-ameti In-ADS geokodeerija
+├── gtfs.py                  # Tallinna GTFS SQLite sõiduplaanide andmeladu (pühad, ööliinid, lõigu sõiduajad; rongid välistatud)
+├── store.py                 # Mälupõhine andmeladu, täpitähtedeta otsing, 0-1 ümberistumisega planeerija ja Matching V2.1
+├── server.py                # MCPServer: 11 tööriista, 5 ressurssi (sh MCP App UI kaart), 2 prompti, /health ja ikoonid
+├── ui/                      # Interaktiivse MCP App kaardi lähtemall ja ehitusskript
+│   ├── map_app.template.html
+│   └── build_map_app.py
+└── static/                  # Staatilised ikoonid ja kompileeritud iseseisev MCP App kaart
+    ├── favicon.ico
+    ├── icon-192.png
+    └── map_app.html         # Single-file MCP App UI (Leaflet 1.9.4 + @modelcontextprotocol/ext-apps 2.0.4)
 ```
 
 ---
@@ -78,11 +74,9 @@
 | `/robots.txt` | `GET` | Lubab otsingurobotitele ligipääsu avalehele ja ikoonidele ning viitab `/sitemap.xml` failile (`Cache-Control: public, max-age=86400`) |
 | `/sitemap.xml` | `GET` | Minimaalne XML sisukaart avalehe URL-iga Google Search Console'i jaoks (`Cache-Control: public, max-age=86400`) |
 | `/favicon.ico` | `GET` | Bussiajad mitmesuuruseline ICO favikon (16/32/48px, `Cache-Control: public, max-age=86400`) |
-| `/favicon.svg` | `GET` | Bussiajad SVG ikoon (`Cache-Control: public, max-age=86400`) |
 | `/icon-192.png`, `/icon.png` & `/apple-touch-icon.png` | `GET` | Bussiajad 192x192 PNG ikoon (`Cache-Control: public, max-age=86400`) |
-| `/icon-512.png` | `GET` | Bussiajad 512x512 PNG ikoon (`Cache-Control: public, max-age=86400`) |
 
-> **Märkus ikoonide kohta**: `serverInfo.icons` ja `website_url` kasutavad absoluutseid `https://` URL-e (määratakse valideeritud keskkonnamuutujast `PUBLIC_BASE_URL` või `RAILWAY_PUBLIC_DOMAIN`, vaikimisi `https://tlntransport.up.railway.app`). PNG ikoon (`icon-192.png`) on nimekirjas esimesena, et tagada maksimaalne ühilduvus MCP klientidega (nt Gemini Custom Apps).
+> **Märkus ikoonide kohta**: `serverInfo.icons` ja `website_url` kasutavad absoluutseid `https://` URL-e (määratakse valideeritud keskkonnamuutujast `PUBLIC_BASE_URL` või `RAILWAY_PUBLIC_DOMAIN`, vaikimisi `https://tlntransport.up.railway.app`). Kasutatakse PNG ikooni (`icon-192.png`), et tagada maksimaalne ühilduvus MCP klientidega (nt Gemini Custom Apps).
 
 ---
 
@@ -127,11 +121,11 @@ Kõik tööriistad on varustatud MCP annotatsioonidega (`read_only_hint=True`, `
 ```bash
 # 1. Serveri käivitamine (Streamable HTTP)
 cd /home/kristjan/Projects/tlntransport
-.venv/bin/python -m tlntransport.server
+.venv/bin/python server.py
 
 # 2. Verifitseerimine CLI kaudu
-.venv/bin/python -m tlntransport.server --help
+.venv/bin/python server.py --help
 
 # 3. MCP App kaardifaili (static/map_app.html) uuesti ehitamine pärast malli muutmist
-.venv/bin/python -m tlntransport.ui.build_map_app
+.venv/bin/python ui/build_map_app.py
 ```

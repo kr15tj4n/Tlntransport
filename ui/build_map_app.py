@@ -1,9 +1,9 @@
-"""Ehitab iseseisva (single-file) MCP App HTML faili tlntransport/static/map_app.html.
+"""Ehitab iseseisva (single-file) MCP App HTML faili static/map_app.html.
 
 Kompileerib kokku (SHA-256 tervikluskontrolliga):
 - Leaflet 1.9.4 JS + CSS (ilma väliste PNG-viidete ja sourceMappingURL-ita)
 - @modelcontextprotocol/ext-apps 2.0.4 (app-with-deps.js)
-- tlntransport/ui/map_app.template.html
+- ui/map_app.template.html
 """
 from __future__ import annotations
 

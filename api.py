@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import httpx
 
-from tlntransport import __version__
-from tlntransport.models import (
+from models import (
+    __version__,
     Departure,
     GeocodedAddress,
     TransportType,
@@ -98,6 +98,7 @@ class TallinnApiClient:
         self._lock = asyncio.Lock()
         self._siri_semaphore = asyncio.Semaphore(MAX_CONCURRENT_SIRI)
         self._siri_cache: OrderedDict[int, Tuple[float, List[Departure]]] = OrderedDict()
+        self._siri_inflight: Dict[int, asyncio.Task[List[Departure]]] = {}
         self._siri_cache_ttl = siri_cache_ttl
         self._geocode_cache: OrderedDict[str, Tuple[float, float, List[GeocodedAddress]]] = OrderedDict()
         self._geocode_cache_ttl = 3600.0
@@ -284,9 +285,18 @@ class TallinnApiClient:
                     route_num = f"T{route_num}"
                 expected_sec = int(parts[2])
                 schedule_sec = int(parts[3])
-                destination = parts[4]
-                remaining_sec = max(0, int(parts[5]))
-                low_floor = len(parts) > 6 and parts[6].upper() == "Z"
+                if len(parts) == 6:
+                    destination = parts[4]
+                    remaining_sec = max(0, int(parts[5]))
+                    low_floor = False
+                elif parts[-1].upper() == "Z" or parts[-1] == "":
+                    low_floor = parts[-1].upper() == "Z"
+                    remaining_sec = max(0, int(parts[-2]))
+                    destination = ", ".join(parts[4:-2])
+                else:
+                    low_floor = False
+                    remaining_sec = max(0, int(parts[-1]))
+                    destination = ", ".join(parts[4:-1])
 
                 delay_sec = expected_sec - schedule_sec
                 if delay_sec < -43200:
@@ -316,27 +326,8 @@ class TallinnApiClient:
 
         return departures
 
-    async def fetch_departures(
-        self,
-        siri_id: int,
-        force_refresh: bool = False,
-    ) -> List[Departure]:
-        """Pärib ja parsib SIRI API reaalajas väljumised antud peatusele (LRU vahemälu ja semafooriga)."""
-        now = time.monotonic()
-        if not force_refresh and self._siri_cache_ttl > 0:
-            cached = self._siri_cache.get(siri_id)
-            if cached and (now - cached[0]) < self._siri_cache_ttl:
-                self._siri_cache.move_to_end(siri_id)
-                return [d.model_copy() for d in cached[1]]
-
+    async def _fetch_departures_uncached(self, siri_id: int) -> List[Departure]:
         async with self._siri_semaphore:
-            now = time.monotonic()
-            if not force_refresh and self._siri_cache_ttl > 0:
-                cached = self._siri_cache.get(siri_id)
-                if cached and (now - cached[0]) < self._siri_cache_ttl:
-                    self._siri_cache.move_to_end(siri_id)
-                    return [d.model_copy() for d in cached[1]]
-
             client = await self.get_client()
             resp = await client.get(f"{SIRI_URL}?stopid={siri_id}")
             resp.raise_for_status()
@@ -348,7 +339,34 @@ class TallinnApiClient:
                 while len(self._siri_cache) > MAX_CACHE_ENTRIES:
                     self._siri_cache.popitem(last=False)
 
+            return departures
+
+    async def fetch_departures(
+        self,
+        siri_id: int,
+        force_refresh: bool = False,
+    ) -> List[Departure]:
+        """Pärib ja parsib SIRI API reaalajas väljumised antud peatusele (LRU vahemälu, singleflight ja semafooriga)."""
+        now = time.monotonic()
+        if not force_refresh and self._siri_cache_ttl > 0:
+            cached = self._siri_cache.get(siri_id)
+            if cached and (now - cached[0]) < self._siri_cache_ttl:
+                self._siri_cache.move_to_end(siri_id)
+                return [d.model_copy() for d in cached[1]]
+
+        if not force_refresh and siri_id in self._siri_inflight:
+            departures = await asyncio.shield(self._siri_inflight[siri_id])
             return [d.model_copy() for d in departures]
+
+        task = asyncio.create_task(self._fetch_departures_uncached(siri_id))
+        if not force_refresh:
+            self._siri_inflight[siri_id] = task
+        try:
+            departures = await asyncio.shield(task)
+            return [d.model_copy() for d in departures]
+        finally:
+            if not force_refresh and self._siri_inflight.get(siri_id) is task:
+                self._siri_inflight.pop(siri_id, None)
 
     def parse_gps_vehicles_text(self, raw_text: str) -> List[VehicleLocation]:
         """Parsib gps.txt CSV toorandmed VehicleLocation objektideks."""
@@ -381,13 +399,13 @@ class TallinnApiClient:
                 bearing: Optional[int] = None
                 if parts[5]:
                     b_val = int(round(float(parts[5])))
-                    if 0 <= b_val <= 360 and b_val != 999:
+                    if 0 <= b_val <= 360:
                         bearing = b_val % 360
 
                 vehicle_num = parts[6]
                 low_floor = parts[7].upper() == "Z"
                 trip_id = parts[8] if len(parts) > 8 and parts[8] else None
-                destination = parts[9] if len(parts) > 9 else ""
+                destination = ", ".join(parts[9:]) if len(parts) > 9 else ""
 
                 vehicles.append(
                     VehicleLocation(

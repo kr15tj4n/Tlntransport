@@ -8,8 +8,8 @@ import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from tlntransport.api import TallinnApiClient
-from tlntransport.models import (
+from api import TallinnApiClient
+from models import (
     Route,
     RouteDirection,
     Stop,
@@ -116,8 +116,12 @@ class TransportStore:
         self._last_init_time: float = 0.0
         self._static_lock = asyncio.Lock()
         self._gps_lock = asyncio.Lock()
-        self._init_task: Optional[asyncio.Task] = None
         self._initialized = False
+
+    @property
+    def is_ready(self) -> bool:
+        """Kas staatilised peatused ja liinid on mällu laaditud."""
+        return self._initialized
 
     def _build_all_static_structures(
         self, stops_raw: str, routes_raw: str
@@ -516,6 +520,15 @@ class TransportStore:
 
         q_raw_lower = raw_q.lower()
         q_norm = normalize_text(raw_q)
+        if not q_norm:
+            if not self._stop_search_index and self.stops_list:
+                self._stop_search_index = self._build_stop_search_index(self.stops_list)
+            exact_id = [
+                stop
+                for stop, _, _, _, _, id_l, siri_s in self._stop_search_index
+                if q_raw_lower == id_l or q_raw_lower == siri_s
+            ]
+            return exact_id[:limit]
         q_tokens = q_norm.split()
 
         if not self._stop_search_index and self.stops_list:
@@ -1108,7 +1121,7 @@ class TransportStore:
             route = self.get_route(norm_r_num)
 
         matched_direction: Optional[RouteDirection] = None
-        stop_idx: int = -1
+        stop_indices: List[int] = []
 
         if route and dep_s_id:
             for direction in route.directions:
@@ -1127,14 +1140,14 @@ class TransportStore:
 
                     if is_dest_match:
                         matched_direction = direction
-                        stop_idx = direction.stops.index(dep_s_id)
+                        stop_indices = [i for i, sid in enumerate(direction.stops) if sid == dep_s_id]
                         break
 
             if not matched_direction:
                 for direction in route.directions:
                     if dep_s_id in direction.stops:
                         matched_direction = direction
-                        stop_idx = direction.stops.index(dep_s_id)
+                        stop_indices = [i for i, sid in enumerate(direction.stops) if sid == dep_s_id]
                         break
 
         bus_types = (TransportType.BUS, TransportType.NIGHT_BUS, TransportType.REGIONAL_BUS)
@@ -1186,19 +1199,30 @@ class TransportStore:
                             min_s_dist = s_d
                             v_stop_idx = s_i
 
+            # Ringliinidel võib peatus esineda mitmes positsioonis (nt alguses ja lõpus);
+            # vali lähim lähenev indeks (v_stop_idx <= idx), muidu esimene esinemine.
+            if stop_indices:
+                if v_stop_idx >= 0:
+                    ahead_indices = [idx for idx in stop_indices if idx >= v_stop_idx]
+                    cand_stop_idx = ahead_indices[0] if ahead_indices else stop_indices[0]
+                else:
+                    cand_stop_idx = stop_indices[0]
+            else:
+                cand_stop_idx = -1
+
             # Möödasõidu filter
             is_passed = False
-            if matched_direction and stop_idx >= 0 and v_stop_idx >= 0:
-                if v_stop_idx > stop_idx and direct_dist > 150:
+            if matched_direction and cand_stop_idx >= 0 and v_stop_idx >= 0:
+                if v_stop_idx > cand_stop_idx and direct_dist > 150:
                     is_passed = True
-                elif v_stop_idx == stop_idx and direct_dist > 120 and is_moving_away:
+                elif v_stop_idx == cand_stop_idx and direct_dist > 120 and is_moving_away:
                     is_passed = True
             elif direct_dist < 400 and is_moving_away and rem_sec > 180:
                 is_passed = True
 
             # Algpeatuses pööramine (Turnaround): lubatud ainult tegelikus algpeatuses, mitte möödasõitnud bussile peatuses 1-2
             is_turnaround = (
-                stop_idx == 0
+                cand_stop_idx == 0
                 and direct_dist < 650
                 and rem_sec <= 360
                 and (v_stop_idx < 0 or v_stop_idx <= 1)
@@ -1207,9 +1231,9 @@ class TransportStore:
                 continue
 
             route_dist: Optional[float] = None
-            if matched_direction and stop_idx >= 0 and v_stop_idx >= 0 and v_stop_idx <= stop_idx and min_s_dist < 1000:
+            if matched_direction and cand_stop_idx >= 0 and v_stop_idx >= 0 and v_stop_idx <= cand_stop_idx and min_s_dist < 1000:
                 route_dist = self._compute_route_chain_distance(
-                    matched_direction, v.lat, v.lng, v_stop_idx, stop_idx
+                    matched_direction, v.lat, v.lng, v_stop_idx, cand_stop_idx
                 )
 
             effective_dist = route_dist if route_dist is not None else direct_dist
@@ -1240,6 +1264,7 @@ class TransportStore:
                     route_dist,
                     v,
                     v_stop_idx,
+                    cand_stop_idx,
                     is_moving_towards,
                     is_turnaround,
                     dest_contradicts,
@@ -1257,6 +1282,7 @@ class TransportStore:
             best_route_dist,
             best_v,
             best_v_stop_idx,
+            best_stop_idx,
             towards,
             turnaround,
             dest_contradicts,
@@ -1291,8 +1317,8 @@ class TransportStore:
             if best_v_stop_idx + 1 < len(matched_direction.stops):
                 next_obj = self.stops_by_id.get(matched_direction.stops[best_v_stop_idx + 1])
                 next_stop_name = next_obj.name if next_obj else None
-            if stop_idx >= 0 and best_v_stop_idx <= stop_idx:
-                stops_away = stop_idx - best_v_stop_idx
+            if best_stop_idx >= 0 and best_v_stop_idx <= best_stop_idx:
+                stops_away = best_stop_idx - best_v_stop_idx
 
         extra_info = {
             "stops_away": stops_away,

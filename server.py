@@ -26,16 +26,15 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon, ToolAnnotations
 
-from tlntransport import __version__
-from tlntransport.api import TallinnApiClient, calculate_delay_text
-from tlntransport.gtfs import (
+from api import TallinnApiClient, calculate_delay_text
+from gtfs import (
     TALLINN_TZ,
     GtfsScheduleStore,
     parse_gtfs_time_to_seconds,
     parse_target_date,
 )
-from tlntransport.models import Stop, TransportType
-from tlntransport.store import (
+from models import __version__, Stop, TransportType
+from store import (
     TransportStore,
     _route_sort_key,
     extract_direction_terminus,
@@ -152,8 +151,6 @@ server = MCPServer(
     version=__version__,
     icons=[
         Icon(src=f"{PUBLIC_BASE_URL}/icon-192.png", mime_type="image/png", sizes=["192x192"]),
-        Icon(src=f"{PUBLIC_BASE_URL}/icon-512.png", mime_type="image/png", sizes=["512x512"]),
-        Icon(src=f"{PUBLIC_BASE_URL}/favicon.svg", mime_type="image/svg+xml", sizes=["any"]),
     ],
 )
 
@@ -161,6 +158,7 @@ api_client = TallinnApiClient()
 store = TransportStore(api_client=api_client)
 gtfs_store = GtfsScheduleStore(api_client=api_client)
 
+_bg_init_task: Optional[asyncio.Task] = None
 _gtfs_last_bg_attempt: Optional[float] = None
 _delays_cache_time: float = 0.0
 _delays_cache_text: str = ""
@@ -174,7 +172,7 @@ _delays_cache_lock = asyncio.Lock()
 async def _safe_background_init() -> None:
     global _gtfs_last_bg_attempt
     try:
-        if not store._initialized:
+        if not store.is_ready:
             await store.initialize()
     except Exception as exc:
         logger.error("Taustal andmelao laadimine ebaõnnestus: %s", exc)
@@ -187,13 +185,14 @@ async def _safe_background_init() -> None:
 
 
 def _maybe_schedule_background_init() -> None:
+    global _bg_init_task
     now = time.monotonic()
-    needs_store = not store._initialized
+    needs_store = not store.is_ready
     needs_gtfs = (not gtfs_store.is_ready) and (
         _gtfs_last_bg_attempt is None or (now - _gtfs_last_bg_attempt) > 60.0
     )
-    if (needs_store or needs_gtfs) and (store._init_task is None or store._init_task.done()):
-        store._init_task = asyncio.create_task(_safe_background_init())
+    if (needs_store or needs_gtfs) and (_bg_init_task is None or _bg_init_task.done()):
+        _bg_init_task = asyncio.create_task(_safe_background_init())
 
 
 def _health_payload() -> Dict[str, Any]:
@@ -204,7 +203,7 @@ def _health_payload() -> Dict[str, Any]:
         "protocol": "mcp",
         "endpoint": "/mcp",
         "icon": f"{PUBLIC_BASE_URL}/icon-192.png",
-        "store_ready": store._initialized,
+        "store_ready": store.is_ready,
         "gtfs_ready": gtfs_store.is_ready,
     }
 
@@ -228,8 +227,6 @@ def _render_landing_html() -> str:
   <title>Tallinna Ühistransport — MCP server</title>
   <meta name="description" content="Tallinna ja Harjumaa ühistranspordi Model Context Protocol (MCP) server: peatused, aadressiotsing, teekonnaplaneerija, GTFS sõiduplaanid, reaalajas väljumised ja sõidukite GPS.">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-  <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="canonical" href="{base_url}/">{meta_verify}
@@ -427,18 +424,6 @@ async def get_favicon_ico(request: Request) -> Response:
     return _serve_icon("favicon.ico", "image/x-icon")
 
 
-@server.custom_route("/favicon.svg", methods=["GET"])
-async def get_favicon(request: Request) -> Response:
-    """Tagastab Bussiajad projektist pärit ametliku vektorkujul bussi ikooni."""
-    return _serve_icon("favicon.svg", "image/svg+xml")
-
-
-@server.custom_route("/icon-512.png", methods=["GET"])
-async def get_icon_512_png(request: Request) -> Response:
-    """Tagastab Bussiajad 512x512 PNG ikooni."""
-    return _serve_icon("icon-512.png", "image/png")
-
-
 @server.custom_route("/icon-192.png", methods=["GET"])
 @server.custom_route("/icon.png", methods=["GET"])
 @server.custom_route("/apple-touch-icon.png", methods=["GET"])
@@ -591,31 +576,32 @@ async def _resolve_location_to_stops(
 
     # 3. Peatuse nime otsing (täpitähtedest sõltumatu, eelistades aktiivsete liinidega platvorme)
     raw_norm = normalize_text(raw)
-    matched = store.search_stops(raw, limit=25)
-    exact_name = [s for s in matched if normalize_text(s.name) == raw_norm]
-    if exact_name:
-        active_exact = [s for s in exact_name if s.routes]
-        chosen = (active_exact or exact_name)[:max_stops]
-        return chosen, {
-            "query": location_query,
-            "resolved_as": "stop_name_exact",
-            "label": chosen[0].name,
-            "lat": chosen[0].lat,
-            "lng": chosen[0].lng,
-        }
+    if raw_norm:
+        matched = store.search_stops(raw, limit=25)
+        exact_name = [s for s in matched if normalize_text(s.name) == raw_norm]
+        if exact_name:
+            active_exact = [s for s in exact_name if s.routes]
+            chosen = (active_exact or exact_name)[:max_stops]
+            return chosen, {
+                "query": location_query,
+                "resolved_as": "stop_name_exact",
+                "label": chosen[0].name,
+                "lat": chosen[0].lat,
+                "lng": chosen[0].lng,
+            }
 
-    has_house_number = bool(re.search(r"\b\d+[a-zA-Z]?\b", raw))
-    name_matches = [s for s in matched if raw_norm in normalize_text(s.name)]
-    if name_matches and not has_house_number:
-        active_name = [s for s in name_matches if s.routes]
-        chosen = (active_name or name_matches)[:max_stops]
-        return chosen, {
-            "query": location_query,
-            "resolved_as": "stop_name",
-            "label": chosen[0].name,
-            "lat": chosen[0].lat,
-            "lng": chosen[0].lng,
-        }
+        has_house_number = bool(re.search(r"\b\d+[a-zA-Z]?\b", raw))
+        name_matches = [s for s in matched if raw_norm in normalize_text(s.name)]
+        if name_matches and not has_house_number:
+            active_name = [s for s in name_matches if s.routes]
+            chosen = (active_name or name_matches)[:max_stops]
+            return chosen, {
+                "query": location_query,
+                "resolved_as": "stop_name",
+                "label": chosen[0].name,
+                "lat": chosen[0].lat,
+                "lng": chosen[0].lng,
+            }
 
     # 4. Geokodeerimine Maa-ameti In-ADS kaudu (aadressid ja huvipunktid)
     try:
@@ -917,10 +903,11 @@ async def get_departures(
         )
 
     all_departures.sort(key=lambda x: x["remaining_seconds"])
+    top_departures = all_departures[:safe_limit]
 
     # Kasutatud sõidukid piiritletakse peatuse (stop_id) kaupa, et sama buss saaks sobituda järjestikustele platvormidele
     used_by_stop: Dict[str, set[str]] = {}
-    for dep in all_departures:
+    for dep in top_departures:
         stop_key = str(dep.get("stop_id") or "")
         stop_used = used_by_stop.setdefault(stop_key, set())
         best_v, v_status, v_conf, v_dist, extra = store.find_matching_vehicle(
@@ -960,8 +947,8 @@ async def get_departures(
     resp: Dict[str, Any] = {
         "searched_stop": stop,
         "platforms_queried": platforms_info,
-        "departures_count": len(all_departures[:safe_limit]),
-        "departures": all_departures[:safe_limit],
+        "departures_count": len(top_departures),
+        "departures": top_departures,
         "_ui_query": {
             "tool": "get_departures",
             "args": {
@@ -1448,7 +1435,12 @@ async def plan_trip(
                         first_leg_arrival_min = catchable_leg1[0].remaining_minutes + leg["estimated_minutes"]
                 else:
                     transfer_walk_min = max(1, round(leg.get("transfer_walk_m", 0) / 70.0))
-                    min_board_min = (first_leg_arrival_min or 0) + transfer_walk_min
+                    if first_leg_arrival_min is not None:
+                        min_board_min = first_leg_arrival_min + transfer_walk_min
+                    else:
+                        first_leg = opt["legs"][0]
+                        walk_start_min = round(first_leg.get("from_walk_m", 0) / 75.0)
+                        min_board_min = walk_start_min + first_leg["estimated_minutes"] + transfer_walk_min
                     catchable = [d for d in matching_deps if d.remaining_minutes >= min_board_min]
                     chosen = catchable[:3] if catchable else matching_deps[:2]
                     leg["next_departures"] = [
@@ -1587,8 +1579,11 @@ async def get_vehicle_locations(
 
     filtered = []
     for v in vehicles:
-        if filter_type and v.transport_type != filter_type:
-            continue
+        if filter_type:
+            if filter_type in _BUS_FAMILY and v.transport_type in _BUS_FAMILY:
+                pass
+            elif v.transport_type != filter_type:
+                continue
         if target_route and not _route_matches_filter(v.route_num, v.transport_type, target_route, filter_type):
             continue
         if vehicle_number:
@@ -1902,10 +1897,10 @@ def main() -> None:
         try:
             await uvicorn_server.serve()
         finally:
-            if store._init_task and not store._init_task.done():
-                store._init_task.cancel()
+            if _bg_init_task and not _bg_init_task.done():
+                _bg_init_task.cancel()
                 try:
-                    await store._init_task
+                    await _bg_init_task
                 except asyncio.CancelledError:
                     pass
             await api_client.close()

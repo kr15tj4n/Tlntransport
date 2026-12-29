@@ -4,6 +4,8 @@ from enum import Enum
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
+__version__ = "0.2.0"
+
 
 class TransportType(str, Enum):
     BUS = "bus"

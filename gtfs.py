@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from zoneinfo import ZoneInfo
 
-from tlntransport.api import TallinnApiClient
-from tlntransport.models import ScheduledDeparture, TransportType
+from api import TallinnApiClient
+from models import ScheduledDeparture, TransportType
 
 logger = logging.getLogger(__name__)
 
@@ -251,7 +251,7 @@ class GtfsScheduleStore:
                 valid_route_ids: Set[str] = set()
                 if "routes.txt" in names:
                     with zf.open("routes.txt") as f:
-                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
+                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig", errors="replace"))
                         route_rows = []
                         for row in reader:
                             r_type = (row.get("route_type") or "").strip()
@@ -275,7 +275,7 @@ class GtfsScheduleStore:
                 # 2. stops.txt
                 if "stops.txt" in names:
                     with zf.open("stops.txt") as f:
-                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
+                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig", errors="replace"))
                         stop_rows = []
                         for row in reader:
                             sid = (row.get("stop_id") or "").strip()
@@ -292,7 +292,7 @@ class GtfsScheduleStore:
                 # 3. calendar.txt
                 if "calendar.txt" in names:
                     with zf.open("calendar.txt") as f:
-                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
+                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig", errors="replace"))
                         cal_rows = []
                         for row in reader:
                             s_id = (row.get("service_id") or "").strip()
@@ -323,7 +323,7 @@ class GtfsScheduleStore:
                 # 4. calendar_dates.txt
                 if "calendar_dates.txt" in names:
                     with zf.open("calendar_dates.txt") as f:
-                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
+                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig", errors="replace"))
                         cd_rows = []
                         for row in reader:
                             s_id = (row.get("service_id") or "").strip()
@@ -343,7 +343,7 @@ class GtfsScheduleStore:
                 valid_trip_ids: Set[str] = set()
                 if "trips.txt" in names:
                     with zf.open("trips.txt") as f:
-                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
+                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig", errors="replace"))
                         trip_rows = []
                         for row in reader:
                             r_id = (row.get("route_id") or "").strip()
@@ -373,7 +373,7 @@ class GtfsScheduleStore:
                 # 6. stop_times.txt
                 if "stop_times.txt" in names:
                     with zf.open("stop_times.txt") as f:
-                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
+                        reader = csv.DictReader(io.TextIOWrapper(f, "utf-8-sig", errors="replace"))
                         batch = []
                         for row in reader:
                             t_id = (row.get("trip_id") or "").strip()
