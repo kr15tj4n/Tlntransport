@@ -42,7 +42,7 @@
 ## 3. Kataloogistruktuur ja Moodulite Rollid
 
 ```text
-/home/kristjan/Scripts/Tlntransport/
+/home/kristjan/Projects/tlntransport/
 ├── .venv/                   # Python virtuaalkeskkond
 ├── requirements.txt         # Püsivad sõltuvused (mcp, httpx, pydantic, starlette, uvicorn)
 ├── README.md                # Inimesele suunatud kiirjuhend
@@ -126,7 +126,7 @@ Kõik tööriistad on varustatud MCP annotatsioonidega (`read_only_hint=True`, `
 
 ```bash
 # 1. Serveri käivitamine (Streamable HTTP)
-cd /home/kristjan/Scripts/Tlntransport
+cd /home/kristjan/Projects/tlntransport
 .venv/bin/python -m tlntransport.server
 
 # 2. Verifitseerimine CLI kaudu
